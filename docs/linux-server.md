@@ -8,16 +8,16 @@ Since 2026-11-30 the FLEX3 Light server can also run on a Linux machine, for ins
 | Running | scheduled task "FLEX3 Light Server" | `flex3-light.service` (systemd) |
 | Updates | task "FLEX3 Light Update", `update.ps1 -Auto` | `flex3-light-update.timer`, `update.sh --auto` |
 | Backup | task "FLEX3 Light Backup", `backup.ps1` | `flex3-light-backup.timer`, `backup.sh` |
-| Text recognition for the cut agent | Windows' own OCR | Tesseract (`tesseract-ocr`, `-deu`, `-eng`) |
+| Text recognition for the cut agent | RapidOCR (pip) | RapidOCR (pip) |
 | Font of the cards | Segoe UI | Noto Sans in its place (`fonts-noto-core`) |
 | Rendering | NVENC with an NVIDIA card | NVENC with an NVIDIA card, else x264 on the processor |
 | Default folders | `C:\flex3-light` | `/opt/flex3-light`, data in `/srv/flex3-light/data` |
 
-The text recognition is chosen by itself (`pipeline/ocr.py`): Windows' own on Windows, Tesseract wherever its program is found. `FLEX3_LIGHT_OCR=tesseract` uses Tesseract on Windows too, `off` switches text recognition off; the cut agent then goes on without reading pictures and says so.
+The text recognition is the same on both: RapidOCR, a Python package in `server/requirements.txt` with the multilingual PP-OCR models, run by onnxruntime on the processor (`pipeline/ocr.py`). On screens of lectures it found every name and mail address, where Tesseract missed one in seven and Windows' own OCR one in three; it uses half of the processor cores and leaves the rest to the server's requests; with four threads it needs about two seconds per frame, so on a machine with four cores (two threads) expect about four, some 25 minutes for the roughly 400 frames of a 90-minute lecture. `FLEX3_LIGHT_OCR` chooses another engine (`windows`, `tesseract`) or none (`off`); the cut agent then goes on without reading pictures and says so.
 
 ## Software
 
-`setup.sh` installs what Ubuntu offers with `apt`: Git, curl, rsync, Tesseract with the German and English models, Noto Sans and `python3-venv`. Python 3.10 or later is enough. Two programs it fetches into `/opt/flex3-light/tools` when the system lacks them:
+`setup.sh` installs what Ubuntu offers with `apt`: Git, curl, rsync, Noto Sans and `python3-venv`; the Python packages, RapidOCR among them, come with pip into the server's own environment. Python 3.10 or later is enough. Two programs it fetches into `/opt/flex3-light/tools` when the system lacks them:
 
 | What | Why |
 |---|---|

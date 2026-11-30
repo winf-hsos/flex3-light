@@ -318,7 +318,8 @@ def _ocr_reads(result):
 
 
 def test_ocr_reads_a_picture(tmp_path):
-    """With whatever engine this machine has: Windows' own here, Tesseract on a Linux server."""
+    """With whatever engine this machine has: RapidOCR with the server's requirements, else Windows' own
+    or Tesseract."""
     import pytest
     from pipeline import ocr
     try:
@@ -339,6 +340,51 @@ def test_tesseract_reads_a_picture(tmp_path, monkeypatch):
     many = ocr.recognize_many([picture, tmp_path / "missing.png", picture], "de")
     assert many[1] is None and many[0] and many[2]
     _ocr_reads(many[2])
+
+
+def test_rapidocr_reads_a_picture_and_its_halves(tmp_path, monkeypatch):
+    import pytest
+    from PIL import ImageDraw, ImageFont
+    from pipeline import ocr, style
+    monkeypatch.setenv("FLEX3_LIGHT_OCR", "rapidocr")
+    if not ocr._rapid_installed():
+        pytest.skip("RapidOCR is not installed")
+    picture = _ocr_picture(tmp_path / "a.png")
+    _ocr_reads(ocr.recognize(picture, "de"))
+    many = ocr.recognize_many([picture, tmp_path / "missing.png", picture], "de")
+    assert many[1] is None and many[0] and many[2]
+    # a tall frame is read in two halves: a line in the overlap is found once, at its true place
+    tall = Image.new("RGB", (1600, 1200), "white")
+    draw = ImageDraw.Draw(tall)
+    font = ImageFont.truetype(style.system_font("regular", "arial.ttf"), 40)
+    draw.text((100, 100), "Oben steht Matrikelnummer 4711", fill="black", font=font)
+    draw.text((100, 580), "In der Mitte julia.schroeder@example.org", fill="black", font=font)
+    draw.text((100, 1050), "Unten steht Raum SI 0109", fill="black", font=font)
+    tall.save(tmp_path / "tall.png")
+    result = ocr.recognize(tmp_path / "tall.png", "de")
+    assert (result["width"], result["height"]) == (1600, 1200)
+    middle = ocr.find(result, "julia.schroeder@example.org")
+    assert len(middle) == 1 and 0.47 < middle[0]["region"][1] < 0.5
+    assert 0.85 < ocr.find(result, "0109")[0]["region"][1] < 0.9
+
+
+def test_rapidocr_output_becomes_lines_with_words():
+    from types import SimpleNamespace
+    from pipeline import ocr
+    result = SimpleNamespace(
+        txts=("Mail an max.muster@example.org", "expose. qmd", "ganz unten"),
+        boxes=[[[100, 50], [400, 50], [400, 70], [100, 70]], [[600, 300], [695, 300], [695, 318], [600, 318]],
+               [[10, 480], [90, 480], [90, 495], [10, 495]]],
+        word_results=((("Mail", 0.99, [[100, 50], [140, 50], [140, 70], [100, 70]]),
+                       ("an", 0.98, [[150, 50], [170, 50], [170, 70], [150, 70]]),
+                       ("max.muster@example.org", 0.97, [[180, 50], [400, 50], [400, 70], [180, 70]])),
+                      (), (("ganz", 0.9, [[10, 480], [40, 480], [40, 495], [10, 495]]),)))
+    lines = ocr.rapid_lines(result, dy=100, band=(0, 500))
+    assert [l["text"] for l in lines] == ["Mail an max.muster@example.org", "expose. qmd"]   # the third lies below
+    assert lines[0]["words"][2] == {"text": "max.muster@example.org", "x": 180, "y": 150, "w": 220, "h": 20}
+    assert lines[1]["words"] == [{"text": "expose. qmd", "x": 600, "y": 400, "w": 95, "h": 18}]  # no words: the line
+    empty = SimpleNamespace(txts=None, boxes=None, word_results=())
+    assert ocr.rapid_lines(empty) == []
 
 
 def test_tesseract_tsv_becomes_lines_with_words():
@@ -379,6 +425,14 @@ def test_ocr_engine_follows_the_setting(monkeypatch, tmp_path):
             ocr.recognize(tmp_path / "a.png")
     finally:
         ocr._tesseract.cache_clear()
+    monkeypatch.setattr(ocr, "_rapid_installed", lambda: False)
+    monkeypatch.setenv("FLEX3_LIGHT_OCR", "rapidocr")
+    with pytest.raises(RuntimeError, match="RapidOCR ist auf diesem Server nicht installiert"):
+        ocr.recognize_many([tmp_path / "a.png"])
+    monkeypatch.delenv("FLEX3_LIGHT_OCR")
+    assert ocr.backend() in ("windows", "tesseract", "")                        # without the package: the others
+    monkeypatch.setattr(ocr, "_rapid_installed", lambda: True)
+    assert ocr.backend() == "rapidocr"                                          # with it: RapidOCR everywhere
 
 
 def test_tesseract_gets_the_recording_language_and_english(monkeypatch):

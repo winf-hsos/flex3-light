@@ -2,7 +2,7 @@
 
 Everything works on one session folder. Perceiving: the words with times, confidence
 and speaker; a search in the transcript; a frame or a contact sheet of a track; text in a
-frame with its exact position (Windows' own OCR or Tesseract, pipeline/ocr.py), and a region shown
+frame with its exact position (RapidOCR, Windows' own OCR or Tesseract, pipeline/ocr.py), and a region shown
 enlarged, so that a blur or a zoom is placed on the pixel instead of by eye; scene and
 slide changes; a loudness profile; listening to a span again (normalised and transcribed
 with speaker labels, which brings out quiet voices from the room); the programs in front. Proposing: items of the edit list (edit.py), with every boundary of

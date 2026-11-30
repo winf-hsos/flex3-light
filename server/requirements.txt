@@ -2,3 +2,5 @@ fastapi>=0.110
 uvicorn>=0.29
 numpy>=2.0     # the pipeline: loudness profile for the cut agent
 Pillow>=10.1   # the pipeline: contact sheets and cards
+rapidocr>=3.10        # the pipeline: text in the picture (OCR), the same on Windows and Linux
+onnxruntime>=1.20     # runs RapidOCR's models

@@ -70,15 +70,14 @@ step "Packages"
 if [ "$APT" -eq 1 ]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    # tesseract reads text in the picture (OCR) for the cut agent, Noto Sans stands in for Segoe UI on
-    # the cards, fontconfig lets ffmpeg find it for the captions, curl asks the server whether it is idle
-    apt-get install -y -qq git curl rsync tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng \
-        fonts-noto-core fontconfig python3-venv xz-utils >/dev/null
-    note "git, curl, rsync, tesseract (deu, eng), fonts-noto-core, python3-venv"
+    # Noto Sans stands in for Segoe UI on the cards, fontconfig lets ffmpeg find it for the captions,
+    # curl asks the server whether it is idle; the text recognition (RapidOCR) comes with pip
+    apt-get install -y -qq git curl rsync fonts-noto-core fontconfig python3-venv xz-utils >/dev/null
+    note "git, curl, rsync, fonts-noto-core, python3-venv"
 else
     note "skipped (--no-apt)"
 fi
-for tool in git curl tesseract "$PYTHON"; do
+for tool in git curl "$PYTHON"; do
     if command -v "$tool" >/dev/null; then note "$tool  $(command -v "$tool")"; else warn "$tool not found"; fi
 done
 command -v git >/dev/null || { echo "git is needed to fetch the code." >&2; exit 1; }

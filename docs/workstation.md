@@ -24,7 +24,7 @@ An app from before this change had one connection; on its first start the new ap
 | Git for Windows | to fetch the code and update it |
 | ffmpeg | a full build with NVENC (e.g. gyan.dev), its `bin` on `PATH` or given to the setup with `-ToolPaths` |
 | Typst | for the summary as PDF; without it the summary has no PDF |
-| Windows OCR for de-DE and en-US | the setup installs both language capabilities; the cut agent reads text in the picture with them |
+| Windows OCR for de-DE and en-US | the setup installs both language capabilities; only a fallback since 2026-11-30, the cut agent reads text in the picture with RapidOCR from `server/requirements.txt` |
 
 The workstation must not go to sleep (`powercfg /change standby-timeout-ac 0`). Windows Update may restart it; the server starts again at boot.
 

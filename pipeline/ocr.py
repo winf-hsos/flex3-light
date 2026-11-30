@@ -1,14 +1,21 @@
-"""Text in a picture with its position: the OCR built into Windows (Windows.Media.Ocr) or Tesseract.
+"""Text in a picture with its position: RapidOCR, the OCR built into Windows (Windows.Media.Ocr) or Tesseract.
 
-Local, fast and free: no model sees the picture for this. Which engine reads is the backend:
-FLEX3_LIGHT_OCR=windows, tesseract or off; without it, Windows' own on Windows and Tesseract
-wherever its program is found (a server on Linux: apt install tesseract-ocr tesseract-ocr-deu).
-FLEX3_LIGHT_TESSERACT names the program if it is not on the PATH.
+Local and free: no model outside this machine sees the picture for this. Which engine reads is the
+backend: FLEX3_LIGHT_OCR=rapidocr, windows, tesseract or off. Without it, RapidOCR wherever its
+package is installed (server/requirements.txt brings it, on Windows and Linux alike), else Windows'
+own on Windows and Tesseract wherever its program is found. FLEX3_LIGHT_TESSERACT names Tesseract's
+program if it is not on the PATH.
+
+RapidOCR runs the multilingual PP-OCR models that come with it through onnxruntime, in this process.
+On screens of lectures (a comparison in November 2026) it found every name and mail address, while
+Tesseract missed one in seven, mostly at umlauts, and Windows' own one in three, because it leaves
+out whole lines of mail addresses. Its detector overlooks text a few pixels high on a whole frame
+but finds it on half of one, so tall pictures are read in two overlapping halves.
 
 Windows' engine is reached through Windows PowerShell, which can call Windows Runtime APIs
-directly, so no extra Python package is needed. Each call starts PowerShell (about a second),
-which is fine for the few pictures the cut agent asks about. Tesseract runs once per picture,
-several at a time, each on one core.
+directly, so it needs no Python package. Each call starts PowerShell (about a second), which is
+fine for the few pictures the cut agent asks about. Tesseract runs once per picture, several at a
+time, each on one core.
 
 recognize() returns the lines with their words and pixel boxes, whichever engine read them;
 find() turns a search into regions as fractions of the picture, the form the edit list uses.
@@ -17,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import functools
+import importlib.util
 import io
 import json
 import os
@@ -24,6 +32,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -83,12 +92,14 @@ def _script() -> Path:
 
 
 def backend() -> str:
-    """"windows", "tesseract" or "" when this machine has no text recognition."""
+    """"rapidocr", "windows", "tesseract" or "" when this machine has no text recognition."""
     chosen = os.environ.get("FLEX3_LIGHT_OCR", "").strip().lower()
     if chosen == "off":
         return ""
-    if chosen in ("windows", "tesseract"):
+    if chosen in ("rapidocr", "windows", "tesseract"):
         return chosen
+    if _rapid_installed():
+        return "rapidocr"
     if os.name == "nt":
         return "windows"
     return "tesseract" if _tesseract() else ""
@@ -96,6 +107,9 @@ def backend() -> str:
 
 def _unavailable() -> RuntimeError:
     # the agent gets this as the tool's answer and goes on without reading the picture
+    if backend() == "rapidocr":
+        return RuntimeError("Texterkennung nicht verfügbar: RapidOCR ist auf diesem Server nicht installiert "
+                            "(pip install -r server/requirements.txt)")
     if backend() == "tesseract":
         return RuntimeError("Texterkennung nicht verfügbar: Tesseract ist auf diesem Server nicht installiert")
     return RuntimeError("Texterkennung ist auf diesem Server nicht eingerichtet")
@@ -104,6 +118,8 @@ def _unavailable() -> RuntimeError:
 def recognize(image: Path, language: str = "de") -> dict:
     """{"width", "height", "lines": [{"text", "words": [{"text", "x", "y", "w", "h"}]}]} in pixels."""
     engine = backend()
+    if engine == "rapidocr":
+        return _rapid_read(Path(image))
     if engine == "tesseract":
         return _tesseract_read(Path(image), language)
     if engine != "windows" or os.name != "nt":
@@ -122,6 +138,8 @@ def recognize_many(images: list[Path], language: str = "de", timeout: float = 36
     """recognize() for many pictures, with one start of PowerShell on Windows; None for a picture
     it could not read."""
     engine = backend()
+    if engine == "rapidocr":
+        return _rapid_many([Path(p) for p in images], timeout)
     if engine == "tesseract":
         return _tesseract_many([Path(p) for p in images], language, timeout)
     if engine != "windows" or os.name != "nt":
@@ -147,6 +165,95 @@ def recognize_many(images: list[Path], language: str = "de", timeout: float = 36
     for row in rows:
         data = json.loads(row)
         out.append(None if "error" in data else _tidy(data))
+    return out
+
+
+# ----------------------------------------------------------------------------------------- RapidOCR
+
+HALVES_FROM = 900                    # pictures at least this tall are read in two overlapping halves
+_rapid_lock = threading.Lock()       # one picture at a time; the engine spreads it over its threads
+
+
+def _rapid_installed() -> bool:
+    return all(importlib.util.find_spec(m) is not None for m in ("rapidocr", "onnxruntime"))
+
+
+@functools.cache
+def _rapid():
+    """The engine, made once: loading the models takes a second or two."""
+    from rapidocr import RapidOCR
+    threads = max(1, (os.cpu_count() or 2) // 2)          # the other half stays free for the server's requests
+    return RapidOCR(params={"Global.log_level": "error",
+                            "Global.max_side_len": 4000,  # its default would shrink a 2560-pixel frame first
+                            "EngineConfig.onnxruntime.intra_op_num_threads": threads,
+                            "EngineConfig.onnxruntime.inter_op_num_threads": 1})
+
+
+def _rapid_engine():
+    if not _rapid_installed():
+        raise _unavailable()
+    try:
+        return _rapid()
+    except Exception as e:                                 # models missing or onnxruntime broken
+        raise RuntimeError(f"Texterkennung nicht verfügbar: RapidOCR startet nicht ({e})"[:300]) from e
+
+
+def _rect(points, dy: int = 0) -> dict:
+    xs = [float(p[0]) for p in points]
+    ys = [float(p[1]) for p in points]
+    return {"x": round(min(xs)), "y": round(min(ys)) + dy, "w": round(max(xs) - min(xs)), "h": round(max(ys) - min(ys))}
+
+
+def rapid_lines(result, dy: int = 0, band: tuple[float, float] = (float("-inf"), float("inf"))) -> list[dict]:
+    """RapidOCR's output as recognize()'s lines, moved down by dy; of a half only the lines whose
+    middle lies in band, so that the overlap is not read twice."""
+    texts = result.txts or ()
+    boxes = result.boxes if result.boxes is not None else ()
+    per_line = result.word_results or ()
+    lines = []
+    for i, (text, box) in enumerate(zip(texts, boxes)):
+        middle = sum(float(p[1]) for p in box) / len(box) + dy
+        if not band[0] <= middle < band[1] or not text.strip():
+            continue
+        words = [{"text": w[0].strip(), **_rect(w[2], dy)}
+                 for w in (per_line[i] if i < len(per_line) else None) or () if w and w[0].strip()]
+        lines.append({"text": text.strip(), "words": words or [{"text": text.strip(), **_rect(box, dy)}]})
+    return lines
+
+
+def _rapid_read(image: Path) -> dict:
+    engine = _rapid_engine()
+    try:
+        from PIL import Image
+        with Image.open(image) as img:
+            picture = img.convert("RGB")
+        width, height = picture.size
+        if height < HALVES_FROM:
+            parts = [(0, height, (float("-inf"), float("inf")))]
+        else:
+            cut, overlap = height // 2, height // 16
+            parts = [(0, cut + overlap, (float("-inf"), cut)), (cut - overlap, height, (cut, float("inf")))]
+        lines: list[dict] = []
+        with _rapid_lock:
+            for top, bottom, band in parts:
+                result = engine(picture.crop((0, top, width, bottom)), return_word_box=True)
+                lines += rapid_lines(result, top, band)
+    except Exception as e:
+        raise RuntimeError(f"Texterkennung fehlgeschlagen: {e}"[:300]) from e
+    return {"width": width, "height": height, "lines": lines}
+
+
+def _rapid_many(images: list[Path], timeout: float) -> list[dict | None]:
+    _rapid_engine()                                        # missing altogether: say so once, not None for each
+    deadline = time.monotonic() + timeout
+    out: list[dict | None] = []
+    for image in images:
+        if time.monotonic() > deadline:
+            raise subprocess.TimeoutExpired("rapidocr", timeout)
+        try:
+            out.append(_rapid_read(image.resolve()))
+        except RuntimeError:
+            out.append(None)
     return out
 
 
