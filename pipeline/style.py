@@ -33,6 +33,7 @@ set_logo()); who may do that is the server's business (my_recordings.py).
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import re
@@ -157,11 +158,38 @@ def rgb(s: dict, key: str) -> tuple[int, int, int]:
     return int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16)
 
 
+# Segoe UI is Windows' own; on a server without it (Linux) the first of these the system has stands in
+# (apt install fonts-noto-core gives Noto Sans, the closest)
+SYSTEM_FONTS = {"regular": ("segoeui.ttf", "NotoSans-Regular.ttf", "OpenSans-Regular.ttf", "DejaVuSans.ttf"),
+                "semibold": ("seguisb.ttf", "NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf", "OpenSans-SemiBold.ttf",
+                             "DejaVuSans-Bold.ttf")}
+
+
+@functools.cache
+def _loads(name: str) -> bool:
+    from PIL import ImageFont
+    try:
+        ImageFont.truetype(name, 12)
+        return True
+    except OSError:
+        return False
+
+
+def system_font(weight: str = "regular", preferred: str | None = None) -> str:
+    """The name of a font the system can load: the preferred one if it can, else the first stand-in."""
+    names = SYSTEM_FONTS["semibold" if weight in ("semibold", "bold") else "regular"]
+    for name in ((preferred,) if preferred else ()) + names:
+        if _loads(name):
+            return name
+    return preferred or names[0]
+
+
 def font(s: dict, weight: str = "regular") -> str:
-    """The font file for a weight: one in the style folder, else the name for the system to find."""
+    """The font file for a weight: one in the style folder, else the name for the system to find,
+    or a stand-in where the system lacks it."""
     name = s["font"]["semibold" if weight in ("semibold", "bold") else "regular"]
     path = inside(Path(s["folder"]) if s.get("folder") else None, name)
-    return str(path) if path else name
+    return str(path) if path else system_font(weight, name)
 
 
 def sound(s: dict, moment: str, sound_dir: Path | None) -> tuple[str | None, Path | None]:

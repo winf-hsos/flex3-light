@@ -1,0 +1,12 @@
+# Caddy in front of the FLEX3 Light server: TLS on 443, the server itself on 127.0.0.1:8765
+# (setup.sh --host 127.0.0.1, the default). Copy to /etc/caddy/Caddyfile, set the name, then:
+#   sudo systemctl reload caddy
+# Caddy sets no limit on request bodies, so the uploads of a recording (about 70 MB a minute) pass.
+
+flex3.example.org {
+	# a certificate of the university: put both files under /etc/caddy and keep this line;
+	# without it Caddy fetches one from Let's Encrypt, which needs port 80 reachable from outside
+	tls /etc/caddy/flex3.crt /etc/caddy/flex3.key
+
+	reverse_proxy 127.0.0.1:8765
+}

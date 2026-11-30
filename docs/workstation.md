@@ -1,6 +1,6 @@
 # The server on the workstation
 
-Since 2026-11-25 the FLEX3 Light server can run on a workstation with Windows 11 and an NVIDIA card (phase 6 of the plan to separate app and server, 2026-11-06), while the server on the lecturer's own computer stays available for testing. This guide covers the software the workstation needs, the setup, moving the data from the laptop, updates and backups.
+Since 2026-11-25 the FLEX3 Light server can run on a workstation with Windows 11 and an NVIDIA card (phase 6 of the plan to separate app and server, 2026-11-06), while the server on the lecturer's own computer stays available for testing. This guide covers the software the workstation needs, the setup, moving the data from the laptop, updates and backups. The same server runs on Linux too; [linux-server.md](linux-server.md) covers what differs there.
 
 ## Two connections in the app
 

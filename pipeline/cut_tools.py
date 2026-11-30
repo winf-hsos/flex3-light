@@ -2,7 +2,7 @@
 
 Everything works on one session folder. Perceiving: the words with times, confidence
 and speaker; a search in the transcript; a frame or a contact sheet of a track; text in a
-frame with its exact position (Windows' own OCR, pipeline/ocr.py), and a region shown
+frame with its exact position (Windows' own OCR or Tesseract, pipeline/ocr.py), and a region shown
 enlarged, so that a blur or a zoom is placed on the pixel instead of by eye; scene and
 slide changes; a loudness profile; listening to a span again (normalised and transcribed
 with speaker labels, which brings out quiet voices from the room); the programs in front. Proposing: items of the edit list (edit.py), with every boundary of
@@ -25,6 +25,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import audio, binaries, cut_rules, edit, files, locks, ocr, screening
+from . import style as styles
 
 TRACKS = {"program": "recording.mp4", "screen": "screen.mp4", "camera": "camera.mp4"}
 
@@ -45,7 +46,7 @@ def _ffmpeg_bytes(*args: str) -> bytes:
 
 def _font(size: int):
     try:
-        return ImageFont.truetype("segoeui.ttf", size)
+        return ImageFont.truetype(styles.system_font("regular"), size)
     except OSError:
         return ImageFont.load_default(size=size)
 

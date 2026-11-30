@@ -1,20 +1,31 @@
-"""Text in a picture with its position, from the OCR built into Windows (Windows.Media.Ocr).
+"""Text in a picture with its position: the OCR built into Windows (Windows.Media.Ocr) or Tesseract.
 
-Local, fast and free: no model sees the picture for this. The engine is reached through
-Windows PowerShell, which can call Windows Runtime APIs directly, so no extra Python
-package is needed. Each call starts PowerShell (about a second), which is fine for the
-few pictures the cut agent asks about.
+Local, fast and free: no model sees the picture for this. Which engine reads is the backend:
+FLEX3_LIGHT_OCR=windows, tesseract or off; without it, Windows' own on Windows and Tesseract
+wherever its program is found (a server on Linux: apt install tesseract-ocr tesseract-ocr-deu).
+FLEX3_LIGHT_TESSERACT names the program if it is not on the PATH.
 
-recognize() returns the lines with their words and pixel boxes; find() turns a search
-into regions as fractions of the picture, the form the edit list uses.
+Windows' engine is reached through Windows PowerShell, which can call Windows Runtime APIs
+directly, so no extra Python package is needed. Each call starts PowerShell (about a second),
+which is fine for the few pictures the cut agent asks about. Tesseract runs once per picture,
+several at a time, each on one core.
+
+recognize() returns the lines with their words and pixel boxes, whichever engine read them;
+find() turns a search into regions as fractions of the picture, the form the edit list uses.
 """
 from __future__ import annotations
 
+import csv
+import functools
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import binaries
@@ -71,10 +82,32 @@ def _script() -> Path:
     return _script_file
 
 
+def backend() -> str:
+    """"windows", "tesseract" or "" when this machine has no text recognition."""
+    chosen = os.environ.get("FLEX3_LIGHT_OCR", "").strip().lower()
+    if chosen == "off":
+        return ""
+    if chosen in ("windows", "tesseract"):
+        return chosen
+    if os.name == "nt":
+        return "windows"
+    return "tesseract" if _tesseract() else ""
+
+
+def _unavailable() -> RuntimeError:
+    # the agent gets this as the tool's answer and goes on without reading the picture
+    if backend() == "tesseract":
+        return RuntimeError("Texterkennung nicht verfügbar: Tesseract ist auf diesem Server nicht installiert")
+    return RuntimeError("Texterkennung ist auf diesem Server nicht eingerichtet")
+
+
 def recognize(image: Path, language: str = "de") -> dict:
     """{"width", "height", "lines": [{"text", "words": [{"text", "x", "y", "w", "h"}]}]} in pixels."""
-    if os.name != "nt":           # a server on Linux: the agent gets this as the tool's answer and goes on
-        raise RuntimeError("Texterkennung gibt es nur unter Windows; auf diesem Server nicht verfügbar")
+    engine = backend()
+    if engine == "tesseract":
+        return _tesseract_read(Path(image), language)
+    if engine != "windows" or os.name != "nt":
+        raise _unavailable()
     tag = {"de": "de-DE", "en": "en-US"}.get(language, language)
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                         "-File", str(_script()), "-Path", str(Path(image).resolve()), "-Lang", tag],
@@ -86,9 +119,13 @@ def recognize(image: Path, language: str = "de") -> dict:
 
 
 def recognize_many(images: list[Path], language: str = "de", timeout: float = 3600) -> list[dict | None]:
-    """recognize() for many pictures with one start of PowerShell; None for a picture it could not read."""
-    if os.name != "nt":
-        raise RuntimeError("Texterkennung gibt es nur unter Windows; auf diesem Server nicht verfügbar")
+    """recognize() for many pictures, with one start of PowerShell on Windows; None for a picture
+    it could not read."""
+    engine = backend()
+    if engine == "tesseract":
+        return _tesseract_many([Path(p) for p in images], language, timeout)
+    if engine != "windows" or os.name != "nt":
+        raise _unavailable()
     if not images:
         return []
     tag = {"de": "de-DE", "en": "en-US"}.get(language, language)
@@ -110,6 +147,113 @@ def recognize_many(images: list[Path], language: str = "de", timeout: float = 36
     for row in rows:
         data = json.loads(row)
         out.append(None if "error" in data else _tidy(data))
+    return out
+
+
+# ---------------------------------------------------------------------------------------- Tesseract
+
+TESSERACT_LANGS = {"de": "deu", "en": "eng", "fr": "fra", "es": "spa", "it": "ita", "nl": "nld", "pl": "pol",
+                   "pt": "por", "tr": "tur", "uk": "ukr", "ru": "rus", "ar": "ara", "zh": "chi_sim"}
+
+
+@functools.cache
+def _tesseract() -> str | None:
+    named = os.environ.get("FLEX3_LIGHT_TESSERACT", "").strip()
+    if named:
+        return named if Path(named).is_file() else shutil.which(named)
+    return shutil.which("tesseract")
+
+
+@functools.cache
+def _installed_languages() -> frozenset[str]:
+    exe = _tesseract()
+    if not exe:
+        return frozenset()
+    r = subprocess.run([exe, "--list-langs"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+                       creationflags=binaries.flags())
+    rows = [x.strip() for x in (r.stdout + r.stderr).decode("utf-8", "replace").splitlines()]
+    return frozenset(x for x in rows if x and " " not in x and not x.endswith(":"))
+
+
+def tesseract_languages(language: str) -> str:
+    """The -l argument for a recording's language: its own model and English beside it, because
+    slides and code mix both; only installed models, at least one."""
+    have = _installed_languages()
+    own = TESSERACT_LANGS.get(language.split("-")[0].lower(), language)
+    wanted = [x for x in dict.fromkeys([own, "eng"]) if x in have]
+    return "+".join(wanted) or ("eng" if not have or "eng" in have else sorted(have)[0])
+
+
+def _tesseract_command(image: Path, language: str) -> list[str]:
+    cmd = [_tesseract() or "tesseract", str(image), "stdout", "-l", tesseract_languages(language), "tsv"]
+    if os.name != "nt" and shutil.which("nice"):            # the pipeline yields to the server's requests
+        cmd = ["nice", "-n", "10", *cmd]
+    return cmd
+
+
+def parse_tsv(text: str) -> dict:
+    """Tesseract's TSV as recognize() returns it: the page's size, then one line per (block,
+    paragraph, line) with its words; words it could not read (conf -1, empty) are left out."""
+    width = height = 0
+    lines: dict[tuple, list[dict]] = {}
+    for row in csv.DictReader(io.StringIO(text), delimiter="\t", quoting=csv.QUOTE_NONE):
+        try:
+            level = int(row["level"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if level == 1:
+            width, height = int(row["width"]), int(row["height"])
+            continue
+        word = (row.get("text") or "").strip()
+        if level != 5 or not word or float(row.get("conf") or -1) < 0:
+            continue
+        key = (row["page_num"], row["block_num"], row["par_num"], row["line_num"])
+        lines.setdefault(key, []).append({"text": word, "x": int(row["left"]), "y": int(row["top"]),
+                                          "w": int(row["width"]), "h": int(row["height"])})
+    return {"width": width, "height": height,
+            "lines": [{"text": " ".join(w["text"] for w in words), "words": words} for words in lines.values()]}
+
+
+def _tesseract_run(image: Path, language: str, timeout: float) -> dict:
+    env = {**os.environ, "OMP_THREAD_LIMIT": "1"}          # one core each; several pictures run side by side
+    r = subprocess.run(_tesseract_command(image, language), stdin=subprocess.DEVNULL, capture_output=True,
+                       timeout=timeout, env=env, creationflags=binaries.flags(low=True))
+    out = r.stdout.decode("utf-8", "replace")
+    if r.returncode != 0 or not out.startswith("level"):
+        raise RuntimeError("Texterkennung fehlgeschlagen: " + (r.stderr.decode("utf-8", "replace") or out)[-300:])
+    data = parse_tsv(out)
+    if not data["width"]:
+        raise RuntimeError("Texterkennung fehlgeschlagen: Tesseract nannte keine Bildgröße")
+    return data
+
+
+def _tesseract_read(image: Path, language: str) -> dict:
+    if not _tesseract():
+        raise _unavailable()
+    return _tesseract_run(image.resolve(), language, 60)
+
+
+def _tesseract_many(images: list[Path], language: str, timeout: float) -> list[dict | None]:
+    if not _tesseract():
+        raise _unavailable()
+    if not images:
+        return []
+    deadline = time.monotonic() + timeout
+
+    def one(image: Path) -> dict | None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        try:
+            return _tesseract_run(image.resolve(), language, min(60.0, left))
+        except (RuntimeError, subprocess.TimeoutExpired, OSError):
+            return None
+
+    workers = max(1, min(len(images), (os.cpu_count() or 2) // 2))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        out = list(pool.map(one, images))
+    if time.monotonic() > deadline:
+        raise subprocess.TimeoutExpired("tesseract", timeout)
     return out
 
 

@@ -301,19 +301,94 @@ def test_find_turns_words_into_regions():
     assert len(ocr.find(result, "")) == 2 and ocr.find(result, "nicht da") == []
 
 
-def test_windows_ocr_reads_a_picture(tmp_path):
-    import pytest
+def _ocr_picture(path):
     from PIL import ImageDraw, ImageFont
-    from pipeline import ocr
+    from pipeline import style
     img = Image.new("RGB", (900, 200), "white")
-    ImageDraw.Draw(img).text((40, 70), "Matrikelnummer 4711 Exposé", fill="black", font=ImageFont.truetype("arial.ttf", 44))
-    img.save(tmp_path / "a.png")
-    try:
-        result = ocr.recognize(tmp_path / "a.png", "de")
-    except RuntimeError as e:                                                    # no OCR on this machine
-        pytest.skip(str(e))
+    font = ImageFont.truetype(style.system_font("regular", "arial.ttf"), 44)
+    ImageDraw.Draw(img).text((40, 70), "Matrikelnummer 4711 Exposé", fill="black", font=font)
+    img.save(path)
+    return path
+
+
+def _ocr_reads(result):
+    from pipeline import ocr
     hit = ocr.find(result, "4711")
     assert hit and 0.3 < hit[0]["region"][0] < 0.7 and "Exposé" in " ".join(l["text"] for l in result["lines"])
+
+
+def test_ocr_reads_a_picture(tmp_path):
+    """With whatever engine this machine has: Windows' own here, Tesseract on a Linux server."""
+    import pytest
+    from pipeline import ocr
+    try:
+        result = ocr.recognize(_ocr_picture(tmp_path / "a.png"), "de")
+    except RuntimeError as e:                                                    # no OCR on this machine
+        pytest.skip(str(e))
+    _ocr_reads(result)
+
+
+def test_tesseract_reads_a_picture(tmp_path, monkeypatch):
+    import pytest
+    from pipeline import ocr
+    monkeypatch.setenv("FLEX3_LIGHT_OCR", "tesseract")
+    if not ocr._tesseract():
+        pytest.skip("Tesseract is not installed")
+    picture = _ocr_picture(tmp_path / "a.png")
+    _ocr_reads(ocr.recognize(picture, "de"))
+    many = ocr.recognize_many([picture, tmp_path / "missing.png", picture], "de")
+    assert many[1] is None and many[0] and many[2]
+    _ocr_reads(many[2])
+
+
+def test_tesseract_tsv_becomes_lines_with_words():
+    from pipeline import ocr
+    tsv = "\n".join("\t".join(map(str, r)) for r in [
+        ("level", "page_num", "block_num", "par_num", "line_num", "word_num", "left", "top", "width", "height", "conf", "text"),
+        (1, 1, 0, 0, 0, 0, 0, 0, 1000, 500, -1, ""),
+        (2, 1, 1, 0, 0, 0, 100, 50, 370, 20, -1, ""),
+        (4, 1, 1, 1, 1, 0, 100, 50, 370, 20, -1, ""),
+        (5, 1, 1, 1, 1, 1, 100, 50, 40, 20, 96.1, "Mail"),
+        (5, 1, 1, 1, 1, 2, 150, 50, 20, 20, 95.0, "an"),
+        (5, 1, 1, 1, 1, 3, 180, 50, 220, 20, 88.5, "max.muster@example.org"),
+        (5, 1, 1, 1, 1, 4, 410, 50, 1, 20, 12.0, " "),
+        (4, 1, 2, 1, 1, 0, 600, 300, 95, 18, -1, ""),
+        (5, 1, 2, 1, 1, 1, 600, 300, 60, 18, 70.0, "expose."),
+        (5, 1, 2, 1, 1, 2, 665, 300, 30, 18, 71.0, "qmd"),
+    ]) + "\n"
+    result = ocr.parse_tsv(tsv)
+    assert (result["width"], result["height"]) == (1000, 500)
+    assert [l["text"] for l in result["lines"]] == ["Mail an max.muster@example.org", "expose. qmd"]
+    assert result["lines"][0]["words"][2] == {"text": "max.muster@example.org", "x": 180, "y": 50, "w": 220, "h": 20}
+    assert ocr.find(result, "expose.qmd")[0]["text"] == "expose. qmd"
+
+
+def test_ocr_engine_follows_the_setting(monkeypatch, tmp_path):
+    import pytest
+    from pipeline import ocr
+    monkeypatch.setenv("FLEX3_LIGHT_OCR", "off")
+    assert ocr.backend() == ""
+    with pytest.raises(RuntimeError, match="nicht eingerichtet"):
+        ocr.recognize_many([tmp_path / "a.png"])
+    monkeypatch.setenv("FLEX3_LIGHT_OCR", "tesseract")
+    monkeypatch.setenv("FLEX3_LIGHT_TESSERACT", str(tmp_path / "no-tesseract"))
+    ocr._tesseract.cache_clear()
+    try:
+        assert ocr.backend() == "tesseract"
+        with pytest.raises(RuntimeError, match="Tesseract ist auf diesem Server nicht installiert"):
+            ocr.recognize(tmp_path / "a.png")
+    finally:
+        ocr._tesseract.cache_clear()
+
+
+def test_tesseract_gets_the_recording_language_and_english(monkeypatch):
+    from pipeline import ocr
+    monkeypatch.setattr(ocr, "_installed_languages", lambda: frozenset({"deu", "eng", "osd"}))
+    assert ocr.tesseract_languages("de") == "deu+eng"
+    assert ocr.tesseract_languages("en") == "eng"
+    assert ocr.tesseract_languages("fr") == "eng"                                # French not installed: English alone
+    monkeypatch.setattr(ocr, "_installed_languages", lambda: frozenset({"deu"}))
+    assert ocr.tesseract_languages("de") == "deu"
 
 
 def test_agent_leaves_nothing_open_and_the_summary_has_one_shape(tmp_path):

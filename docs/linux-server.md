@@ -1,0 +1,77 @@
+# The server on Linux
+
+Since 2026-11-30 the FLEX3 Light server can also run on a Linux machine, for instance a virtual machine of the university's computing centre, next to the setup on a Windows workstation ([workstation.md](workstation.md)). Both use the same code, the same `config.json` and the same `tools/workstation/run_server.py`; only the setup around them differs. This guide covers what differs.
+
+| | Windows workstation | Linux |
+|---|---|---|
+| Setup | `tools/workstation/setup.ps1` | `tools/linux/setup.sh` |
+| Running | scheduled task "FLEX3 Light Server" | `flex3-light.service` (systemd) |
+| Updates | task "FLEX3 Light Update", `update.ps1 -Auto` | `flex3-light-update.timer`, `update.sh --auto` |
+| Backup | task "FLEX3 Light Backup", `backup.ps1` | `flex3-light-backup.timer`, `backup.sh` |
+| Text recognition for the cut agent | Windows' own OCR | Tesseract (`tesseract-ocr`, `-deu`, `-eng`) |
+| Font of the cards | Segoe UI | Noto Sans in its place (`fonts-noto-core`) |
+| Rendering | NVENC with an NVIDIA card | NVENC with an NVIDIA card, else x264 on the processor |
+| Default folders | `C:\flex3-light` | `/opt/flex3-light`, data in `/srv/flex3-light/data` |
+
+The text recognition is chosen by itself (`pipeline/ocr.py`): Windows' own on Windows, Tesseract wherever its program is found. `FLEX3_LIGHT_OCR=tesseract` uses Tesseract on Windows too, `off` switches text recognition off; the cut agent then goes on without reading pictures and says so.
+
+## Software
+
+`setup.sh` installs what Ubuntu offers with `apt`: Git, curl, rsync, Tesseract with the German and English models, Noto Sans and `python3-venv`. Python 3.10 or later is enough. Two programs it fetches into `/opt/flex3-light/tools` when the system lacks them:
+
+| What | Why |
+|---|---|
+| ffmpeg 7.1 (static build of BtbN, with x264, libass and NVENC) | the render passes its filter scripts as `-/filter_complex`, which needs ffmpeg 7; Ubuntu 22.04 has 4.4 |
+| Typst 0.15.1 | the summary as PDF; without it the summary has no PDF |
+
+Without a graphics card a lecture renders on the processor with x264, which takes about as long as the lecture on four cores. That is fine for the night, not for many lecturers at once.
+
+## Setup
+
+As a user with sudo:
+
+```bash
+git clone https://github.com/winf-hsos/flex3-light.git /tmp/flex3-light
+sudo bash /tmp/flex3-light/tools/linux/setup.sh --url https://flex3.example.org
+```
+
+It creates the system user `flex3`, clones the code to `/opt/flex3-light/code` as that user, builds the Python environment, writes `config.json` and an empty `secrets.json` (readable by `flex3` and root only), and enables three units: the server, which starts at boot and again ten seconds after it ends; the update timer every quarter of an hour; and with `--backup-target` the backup at 03:00. Running it again is safe and keeps code, data and keys. Options: `--data` for the data folder, `--host 0.0.0.0` to be reached without a proxy, `--port`, `--name`, `--ref`, `--python` for another interpreter, `--no-apt`.
+
+Then put the keys into `secrets.json` and restart:
+
+```bash
+sudo nano /opt/flex3-light/secrets.json
+sudo systemctl restart flex3-light
+```
+
+The server logs to `/opt/flex3-light/logs/server.log` as on Windows; `journalctl -u flex3-light` shows what happens before the log is open.
+
+## Network
+
+By default the server listens on `127.0.0.1:8765` only, and Caddy in front of it terminates TLS on 443 (`tools/linux/Caddyfile.example`, with the university's certificate or Let's Encrypt). Caddy is installed from its own package source (see caddyserver.com, "Install", Debian and Ubuntu). Caddy sets no limit on request bodies, so the uploads pass.
+
+### Testing over the VPN before any port is open
+
+The computing centre's firewall may let only SSH through, even from the VPN. The server can be tested anyway through an SSH tunnel from the laptop:
+
+```bash
+ssh -N -L 127.0.0.2:8765:127.0.0.1:8765 <user>@<server>
+```
+
+`http://127.0.0.2:8765` on the laptop is then the server: in the browser, and in the app as its "Server" connection, because the app counts only `127.0.0.1` and `localhost` as the local test server. A connection code for it is made with `--url http://127.0.0.2:8765`. The tunnel carries everything encrypted, so this is safe for tests; it lasts as long as the SSH session.
+
+## Updates and backups
+
+They work as on the workstation ([workstation.md](workstation.md), "Updates" and "Backups"). By hand:
+
+```bash
+sudo bash /opt/flex3-light/code/tools/linux/update.sh                 # newest main, once the server is idle
+sudo bash /opt/flex3-light/code/tools/linux/update.sh --ref <commit>  # back to an older one; stop the timer first
+sudo systemctl stop flex3-light-update.timer
+```
+
+`backup.sh --target` accepts a folder or, through rsync, `user@host:/path`.
+
+## Moving data between servers
+
+The data folder is the same on both systems. Stop the service (`sudo systemctl stop flex3-light`), copy the folder of the other server (without `server.log` and `tokens.json`, see [workstation.md](workstation.md)) to `/srv/flex3-light/data`, give it to `flex3` (`sudo chown -R flex3:flex3 /srv/flex3-light/data`) and start the service again. User ids, recordings and profiles come along; devices then connect with a new code for the new address.
