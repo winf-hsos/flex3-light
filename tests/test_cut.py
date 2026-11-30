@@ -430,9 +430,18 @@ def test_ocr_engine_follows_the_setting(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="RapidOCR ist auf diesem Server nicht installiert"):
         ocr.recognize_many([tmp_path / "a.png"])
     monkeypatch.delenv("FLEX3_LIGHT_OCR")
-    assert ocr.backend() in ("windows", "tesseract", "")                        # without the package: the others
-    monkeypatch.setattr(ocr, "_rapid_installed", lambda: True)
-    assert ocr.backend() == "rapidocr"                                          # with it: RapidOCR everywhere
+    ocr._rapid_ready.cache_clear()
+    try:
+        assert ocr.backend() in ("windows", "tesseract", "")                    # without the package: the others
+        ocr._rapid_ready.cache_clear()
+        monkeypatch.setattr(ocr, "_rapid_installed", lambda: True)
+        monkeypatch.setattr(ocr, "_rapid", lambda: (_ for _ in ()).throw(ImportError("onnxruntime half installed")))
+        assert ocr.backend() in ("windows", "tesseract", "")                    # installed but broken: the others too
+        ocr._rapid_ready.cache_clear()
+        monkeypatch.setattr(ocr, "_rapid", lambda: object())
+        assert ocr.backend() == "rapidocr"                                      # working: RapidOCR everywhere
+    finally:
+        ocr._rapid_ready.cache_clear()
 
 
 def test_tesseract_gets_the_recording_language_and_english(monkeypatch):

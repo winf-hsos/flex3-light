@@ -9,7 +9,8 @@ program if it is not on the PATH.
 RapidOCR runs the multilingual PP-OCR models that come with it through onnxruntime, in this process.
 On screens of lectures (a comparison in November 2026) it found every name and mail address, while
 Tesseract missed one in seven, mostly at umlauts, and Windows' own one in three, because it leaves
-out whole lines of mail addresses. Its detector overlooks text a few pixels high on a whole frame
+out whole lines of mail addresses. If it is installed but does not start, the choice falls to the others. Its detector overlooks
+text a few pixels high on a whole frame
 but finds it on half of one, so tall pictures are read in two overlapping halves.
 
 Windows' engine is reached through Windows PowerShell, which can call Windows Runtime APIs
@@ -98,9 +99,9 @@ def backend() -> str:
         return ""
     if chosen in ("rapidocr", "windows", "tesseract"):
         return chosen
-    if _rapid_installed():
+    if _rapid_ready():
         return "rapidocr"
-    if os.name == "nt":
+    if os.name == "nt":                                    # without RapidOCR, or when it does not start
         return "windows"
     return "tesseract" if _tesseract() else ""
 
@@ -187,6 +188,19 @@ def _rapid():
                             "Global.max_side_len": 4000,  # its default would shrink a 2560-pixel frame first
                             "EngineConfig.onnxruntime.intra_op_num_threads": threads,
                             "EngineConfig.onnxruntime.inter_op_num_threads": 1})
+
+
+@functools.cache
+def _rapid_ready() -> bool:
+    """Installed and able to start. An install cut short (an update whose pip broke off) must not
+    leave the server without text recognition: the choice then falls to Windows' own or Tesseract."""
+    if not _rapid_installed():
+        return False
+    try:
+        _rapid()
+        return True
+    except Exception:
+        return False
 
 
 def _rapid_engine():
