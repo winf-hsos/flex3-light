@@ -2,8 +2,9 @@
 
 Wide canvas of 3840x1200: the screen on the left, the webcam on the right,
 each fitted into a 1920x1200 field. split.py later cuts the recording into
-two synchronized tracks. The sound is the microphone mixed with what the
-computer plays (a video shown in the lecture). Everything here is idempotent.
+two synchronized tracks. The sound is the microphone, mixed with what the
+computer plays (a video shown in the lecture) unless the lecturer switched that
+off. Everything here is idempotent.
 """
 from __future__ import annotations
 
@@ -101,8 +102,7 @@ def ensure_profile_and_scene(o: remote.Obs, raw_dir: Path) -> None:
     _input(o, MICROPHONE, "wasapi_input_capture", {})
     # The computer's sound as a source of the scene: OBS's global desktop audio may be switched
     # off in its settings and would come twice if both were on, so the scene brings its own.
-    _input(o, DESKTOP_AUDIO, "wasapi_output_capture", {"device_id": "default"})
-    o.request("SetInputMute", {"inputName": DESKTOP_AUDIO, "inputMuted": False}, check=False)
+    _input(o, DESKTOP_AUDIO, "wasapi_output_capture", {"device_id": "default"})   # muted or not: apply()
     o.request("SetInputMute", {"inputName": CAMERA, "inputMuted": True}, check=False)
     for name in o.request("GetSpecialInputs").values():     # global desktop audio and mic off
         if name:
@@ -145,8 +145,9 @@ def devices(o: remote.Obs) -> dict[str, list[tuple[str, str]]]:
             "microphone": _items(o, MICROPHONE, "device_id")}
 
 
-def apply(o: remote.Obs, screen: str | None = None, camera: str | None = None, microphone: str | None = None) -> None:
-    """Set device ids; camera == NO_CAMERA hides the webcam."""
+def apply(o: remote.Obs, screen: str | None = None, camera: str | None = None, microphone: str | None = None,
+          desktop_audio: bool | None = None) -> None:
+    """Set device ids; camera == NO_CAMERA hides the webcam; desktop_audio mixes the computer's sound in or not."""
     if screen:
         o.request("SetInputSettings", {"inputName": SCREEN, "inputSettings": {"monitor_id": screen}})
     if camera:
@@ -159,3 +160,5 @@ def apply(o: remote.Obs, screen: str | None = None, camera: str | None = None, m
     if microphone:
         o.request("SetInputSettings", {"inputName": MICROPHONE, "inputSettings": {"device_id": microphone}})
         o.request("SetInputMute", {"inputName": MICROPHONE, "inputMuted": False})
+    if desktop_audio is not None:
+        o.request("SetInputMute", {"inputName": DESKTOP_AUDIO, "inputMuted": not desktop_audio}, check=False)

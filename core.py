@@ -217,7 +217,8 @@ class Core:
         self.module = self.settings.get("module", "")
         self.topic = ""
         self.options = {"hide_taskbar": self.settings.get("hide_taskbar", True),
-                        "hide_alttab": self.settings.get("hide_alttab", True)}
+                        "hide_alttab": self.settings.get("hide_alttab", True),
+                        "desktop_audio": self.settings.get("desktop_audio", True)}   # the computer's sound
         self.session = None                       # delivery.Session while recording
         self.offset: float | None = None          # wall clock minus recording time
         self.alttab_start: float | None = None
@@ -349,7 +350,7 @@ class Core:
     def apply_devices(self) -> None:
         with self.lock:
             scene.apply(self.o, screen=self._device_id("screen"), camera=self._device_id("camera"),
-                        microphone=self._device_id("microphone"))
+                        microphone=self._device_id("microphone"), desktop_audio=self.options["desktop_audio"])
             m = monitors.match_obs_name(self.choice.get("screen", ""))
             if m:
                 margins = m["margins"] if self.options["hide_taskbar"] else None
@@ -366,7 +367,7 @@ class Core:
     def set_option(self, name: str, value: bool) -> None:
         if self.session is None and name in self.options:
             self.options[name] = bool(value)
-            self.apply_devices() if name == "hide_taskbar" else self.save()
+            self.apply_devices() if name in ("hide_taskbar", "desktop_audio") else self.save()
 
     def set_text(self, module: str, topic: str) -> None:
         if self.session is None:
