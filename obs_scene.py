@@ -2,7 +2,8 @@
 
 Wide canvas of 3840x1200: the screen on the left, the webcam on the right,
 each fitted into a 1920x1200 field. split.py later cuts the recording into
-two synchronized tracks. Everything here is idempotent.
+two synchronized tracks. The sound is the microphone mixed with what the
+computer plays (a video shown in the lecture). Everything here is idempotent.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from delivery import SEGMENT_MINUTES
 # only, because the profile folder that recordEncoder.json goes into is named after it.
 NAME = "FLEX3Light"
 SCREEN, CAMERA, MICROPHONE = "Screen", "Camera", "Microphone"
+DESKTOP_AUDIO = "Desktop audio"    # the default playback device, whichever it is at the moment
 FIELD_W, FIELD_H = 1920, 1200
 NO_CAMERA = "keine"                 # shown in the (German) user interface
 
@@ -97,6 +99,10 @@ def ensure_profile_and_scene(o: remote.Obs, raw_dir: Path) -> None:
     _input(o, SCREEN, "monitor_capture", {"capture_cursor": True})
     _input(o, CAMERA, "dshow_input", {"res_type": 1, "resolution": "1920x1080"})
     _input(o, MICROPHONE, "wasapi_input_capture", {})
+    # The computer's sound as a source of the scene: OBS's global desktop audio may be switched
+    # off in its settings and would come twice if both were on, so the scene brings its own.
+    _input(o, DESKTOP_AUDIO, "wasapi_output_capture", {"device_id": "default"})
+    o.request("SetInputMute", {"inputName": DESKTOP_AUDIO, "inputMuted": False}, check=False)
     o.request("SetInputMute", {"inputName": CAMERA, "inputMuted": True}, check=False)
     for name in o.request("GetSpecialInputs").values():     # global desktop audio and mic off
         if name:
