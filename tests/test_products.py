@@ -253,6 +253,30 @@ def test_several_topic_videos_are_ticked_or_unticked_at_once(tmp_path, monkeypat
     assert "choose_topics" in my_recordings.CALLS
 
 
+def test_topic_videos_change_while_the_pipeline_renders_something_else(tmp_path, monkeypatch):
+    """Ticks used to be refused whenever the pipeline worked on the recording, which after the approval of the
+    long version is most of the time (render, languages); only the topics step itself keeps them out."""
+    from shelf import shelf
+    from pipeline import files
+    monkeypatch.setattr(products, "SHORTEST", 5.0)
+    folder = _folder(tmp_path, inputs=[])
+    products.propose(folder, {})
+    assert products.add(folder, 2.0, 12.0, "Eins") == ""
+    r = shelf(tmp_path, {"x": folder})
+    r.pipeline.active = str(folder)
+    files.write_json(folder / "pipeline.json", {"steps": {"languages": {"state": "running"}}})
+    assert r.choose_topics("x", ["t1"], False) == ""                     # languages render: the tick goes through
+    assert products.load(folder)["products"][0]["state"] == "rejected"
+    files.write_json(folder / "pipeline.json", {"steps": {"topics": {"state": "running"}}})
+    busy = "Die Themenvideos werden gerade neu erstellt. Versuch es gleich noch einmal."
+    assert r.change_topic("x", "t1", {"state": "accepted"}) == busy     # the proposal is being rewritten
+    r.pipeline.active = None
+    files.write_json(folder / "pipeline.json", {"steps": {}, "topics_feedback": "Nr. 1 und 2 zusammen"})
+    assert r.choose_topics("x", ["t1"], True) == busy                    # feedback waits: it would overwrite the tick
+    files.write_json(folder / "pipeline.json", {"steps": {"topics": {"state": "done"}}})
+    assert r.choose_topics("x", ["t1"], True) == ""
+
+
 def test_a_part_that_fills_its_block_is_not_proposed_twice(tmp_path, monkeypatch):
     monkeypatch.setattr(products, "SHORTEST", 5.0)
     folder = _folder(tmp_path, inputs=[])

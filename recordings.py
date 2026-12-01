@@ -234,13 +234,20 @@ class Recordings:
 
     # ------------------------------------------------ topic videos (stage G, pipeline/products.py)
 
-    def _topics_of(self, sid: str):
-        """The folder of a recording whose topic videos may change now, or an error message."""
+    def _topics_of(self, sid: str, edits: bool = False):
+        """The folder of a recording whose topic videos may change now, or an error message. edits: a change
+        of the list itself (tick, title, approval), which waits for feedback or an outline asked for, as
+        those rewrite the list when they run."""
         folder = getattr(self, "_library", {}).get(sid)
         if folder is None or not folder.exists():
             return None, "Die Aufnahme ist nicht mehr in der Ablage."
-        if self.pipeline.active == str(folder):
-            return None, "An dieser Aufnahme wird gerade gearbeitet."
+        # Only the topics step itself writes products.json (proposal, feedback in words). While the pipeline
+        # renders the long version or the languages of this recording, ticks and titles may change: they
+        # used to be refused then, which is most of the time a lecturer looks at the proposals.
+        state = files.read_json(folder / "pipeline.json", {"steps": {}})
+        working = self.pipeline.active == str(folder) and (state.get("steps", {}).get("topics") or {}).get("state") == "running"
+        if working or (edits and (state.get("topics_feedback") or state.get("outline_requested"))):
+            return None, "Die Themenvideos werden gerade neu erstellt. Versuch es gleich noch einmal."
         e = edit.load(folder)
         if not (e and e.get("approved")):
             return None, "Themenvideos entstehen aus der freigegebenen Langfassung."
@@ -308,21 +315,21 @@ class Recordings:
         return ""
 
     def change_topic(self, sid: str, pid: str, changes: dict) -> str:
-        folder, error = self._topics_of(sid)
+        folder, error = self._topics_of(sid, edits=True)
         return error or products.change(folder, pid, changes or {})
 
     def choose_topics(self, sid: str, pids: list, wanted: bool) -> str:
         """Tick or untick several topic videos at once: all of them, or the parts of one block."""
-        folder, error = self._topics_of(sid)
+        folder, error = self._topics_of(sid, edits=True)
         return error or products.choose(folder, [str(p) for p in pids or []], bool(wanted))
 
     def add_topic(self, sid: str, start: float, end: float, title: str) -> str:
-        folder, error = self._topics_of(sid)
+        folder, error = self._topics_of(sid, edits=True)
         return error or products.add(folder, start, end, title)
 
     def approve_topics(self, sid: str, approved: bool = True) -> str:
         """The second approval: the accepted topic videos are rendered."""
-        folder, error = self._topics_of(sid)
+        folder, error = self._topics_of(sid, edits=True)
         if error:
             return error
         error = products.approve(folder, approved)

@@ -1202,8 +1202,19 @@
     renderRecordings();
     await refreshDetail();
   }
-  async function refreshDetail() {
+  let detailRun = null, detailAgain = false;
+  function refreshDetail() {
+    if (detailRun) { detailAgain = true; return detailRun; }
+    detailRun = (async () => {
+      try { do { detailAgain = false; await drawDetail(); } while (detailAgain); }
+      finally { detailRun = null; }
+    })();
+    return detailRun;
+  }
+  async function drawDetail() {
+    const stamp = topicStamp;                    // a state asked for before a change to the topic videos
     const d = await api().recording(selectedId);
+    if (d) d.topicStamp = stamp;
     const box = $("detail");
     if (!d) { box.innerHTML = ""; return; }
     const original = d.media.includes("recording.mp4") ? "recording.mp4" : "screen.mp4";
@@ -1338,11 +1349,16 @@
     renderPublish(d);
   }
 
-  // a step panel is built anew only when what it shows changed, and never while the lecturer types in it
+  // a step panel is built anew only when what it shows changed, and never while the lecturer types in it;
+  // a checkbox or button in focus is no typing (it kept the topic videos from showing their own ticks)
+  function typingIn(box) {
+    const a = document.activeElement;
+    return box.contains(a) && (["TEXTAREA", "SELECT"].includes(a.tagName)
+                               || (a.tagName === "INPUT" && !["checkbox", "radio", "button"].includes(a.type)));
+  }
   function stepBox(id, sig) {
     const box = $(id);
-    const typing = box.contains(document.activeElement) && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
-    if (box.dataset.sig === sig || typing) return null;
+    if (box.dataset.sig === sig || typingIn(box)) return null;
     box.dataset.sig = sig;
     box.innerHTML = "";
     return box;
@@ -1526,11 +1542,13 @@
 
   // step 6: the topic videos (stage G), proposed after the long version, rendered after the second approval
   function renderTopicsStep(d) {
+    if (topicPending || d.topicStamp !== topicStamp) return;   // the refresh after the last change builds it
     const st = d.stations.topics, view = d.cut || {}, e = view.edit;
     const box = stepBox("topicsStep", JSON.stringify([st, view.topics, ["running", "failed"].includes(st) && d.status, playing,
-                                                      cutSettings.topic_videos, [...openTopics]]));
+                                                      cutSettings.topic_videos, [...openTopics], topicError]));
     if (!box) return;
     const hint = stepHead(box, "Themenvideos");
+    if (topicError) { hint.className = "hint error"; hint.textContent = topicError; }
     if (st === "soon") {
       box.appendChild(el("p", "step-intro", "Nach der Langfassung schlägt FLEX3 Light aus den Foliensätzen und Themenstücken der "
         + "Gliederung eigene kurze Videos vor. Du wählst sie im Baum aus, gibst Rückmeldungen in Worten und gibst sie frei; "
@@ -1973,7 +1991,7 @@
   }
   function renderCut(d) {
     const box = $("cut"), st = d.stations.edit, view = d.cut || {}, e = view.edit;
-    const typing = box.contains(document.activeElement) && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    const typing = typingIn(box);
     const sig = JSON.stringify([st, d.status, e, view.programs, view.privacy, view.outline, view.review, view.render, view.topics, cutTab, cutKind, markIn, markOut, selectedItem,
                                 cutPreview, cutSettings, playing, d.stations.outline]);
     if (box.dataset.sig === sig || typing) return;
@@ -2392,7 +2410,7 @@
       const go = button("btn", "Rückmeldung umsetzen", async () => {
         if (!box.value.trim()) return;
         go.disabled = true;
-        cutResult(await api().revise_topics(selectedId, box.value));
+        topicCall(() => api().revise_topics(selectedId, box.value));
       });
       const line = el("div", "row");
       line.append(go, el("span", "hint", "Ein Sprachmodell setzt sie um; es bekommt nur Titel, Zeiten und das Gesagte, "
@@ -2411,7 +2429,7 @@
       sel.onchange = async () => {
         if (sel.value === "") return;
         const c = chapters[+sel.value], next = chapters[+sel.value + 1];
-        cutResult(await api().add_topic(selectedId, c.start, next ? next.start : e.duration, c.params.title || "Kapitel"));
+        topicCall(() => api().add_topic(selectedId, c.start, next ? next.start : e.duration, c.params.title || "Kapitel"));
       };
       add.appendChild(sel);
       g.appendChild(add);
@@ -2442,10 +2460,33 @@
   }
   const PIECE_LABELS = {lecture: "Vortrag", demo: "Demo", example: "Beispiel", quiz: "Quiz", clip: "Clip des Schnitt-Agenten"};
   const openTopics = new Set();          // the blocks whose parts are unfolded
-  const proposeTopics = async () => cutResult(await api().propose_topics(selectedId));
-  const changeTopic = async (id, changes) => cutResult(await api().change_topic(selectedId, id, changes));
-  const chooseTopics = async (ids, wanted) => cutResult(await api().choose_topics(selectedId, ids, wanted));
-  const approveTopics = async approved => cutResult(await api().approve_topics(selectedId, approved));
+  // Changes to the topic videos go to the server one after the other, in the order they were made; the
+  // checkbox shows the tick at once, and the panel is built anew once, after the last of a quick series.
+  // An error appears in the panel itself (it went to the cut panel before, out of sight) and the
+  // rebuild puts the ticks back to what the server holds.
+  let topicWork = Promise.resolve(), topicPending = 0, topicError = "", topicStamp = 0;
+  function topicCall(call) {
+    topicPending++; topicStamp++;
+    const sid = selectedId;
+    topicWork = topicWork.then(async () => {
+      try {
+        const error = await call();
+        if (error) topicError = error;
+        else if (sid === selectedId) topicError = "";
+      } catch (ex) {
+        topicError = "Die Änderung kam nicht beim Server an. Versuch es noch einmal.";
+      }
+    }).finally(() => {
+      if (--topicPending) return;
+      if ($("topicsStep")) $("topicsStep").dataset.sig = "";
+      return refreshDetail();
+    });
+    return topicWork;
+  }
+  const proposeTopics = () => topicCall(() => api().propose_topics(selectedId));
+  const changeTopic = (id, changes) => topicCall(() => api().change_topic(selectedId, id, changes));
+  const chooseTopics = (ids, wanted) => topicCall(() => api().choose_topics(selectedId, ids, wanted));
+  const approveTopics = approved => topicCall(() => api().approve_topics(selectedId, approved));
 
   function play(file) {
     playing = file;
@@ -3232,7 +3273,12 @@
     mediaBase = "media/";
     try { cutSettings = (await api().data()).cut || {}; } catch (e) { return; }
     showPage(first);
-    setInterval(() => { if (!document.hidden && pageSession) loadRecordings().catch(() => {}); }, 5000);
+    let polling = false;
+    setInterval(() => {
+      if (document.hidden || !pageSession || polling) return;
+      polling = true;
+      loadRecordings().catch(() => {}).finally(() => { polling = false; });
+    }, 5000);
   }
   function signedOut() {
     pageSession = "";
