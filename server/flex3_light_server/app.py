@@ -12,6 +12,7 @@
     POST   /devices/register                   {"key", "device_name"}: invitation key -> device token (no token needed)
     GET    /me                                 the device and lecturer of the token
     GET    /library/                           the page "Meine Aufnahmen" (ui.html in its server mode, no token needed)
+    GET    /library/icon.png, /favicon.ico     the app's icon for the browser tab and bookmarks (no token needed)
     POST   /library/ticket                     a one-time ticket that opens the page as this lecturer
     POST   /library/session                    {"ticket"}: a page session of a few hours (no token needed)
     POST   /library/api/{call}                 [arguments]: an action of the page (my_recordings.CALLS)
@@ -433,8 +434,19 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
     def library_page():
         """ui.html with the flag that switches it to its server mode; read anew, it is small."""
         page = (ROOT / "ui.html").read_text(encoding="utf-8")
-        return HTMLResponse(page.replace("<head>", "<head><script>window.FLEX3_SERVER = {};</script>", 1),
-                            headers={"Cache-Control": "no-store"})
+        head = '<head><script>window.FLEX3_SERVER = {};</script><link rel="icon" type="image/png" href="icon.png">'
+        return HTMLResponse(page.replace("<head>", head, 1), headers={"Cache-Control": "no-store"})
+
+    # the app's icon in the browser tab; /favicon.ico for browsers that ask there on their own
+    @app.get("/library/icon.png", include_in_schema=False)
+    def library_icon():
+        return FileResponse(ROOT / "assets" / "icon.png", media_type="image/png",
+                            headers={"Cache-Control": "max-age=86400"})
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return FileResponse(ROOT / "assets" / "icon.ico", media_type="image/x-icon",
+                            headers={"Cache-Control": "max-age=86400"})
 
     @app.post("/library/ticket")
     def library_ticket(who: dict = Depends(viewer)):

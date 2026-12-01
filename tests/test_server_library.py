@@ -68,6 +68,10 @@ def test_the_page_signs_in_with_a_ticket_and_shows_only_ones_own_recordings(tmp_
     recording(data, THEIRS, "lecturer2", "Regression")
     page = client.get("/library/")
     assert page.status_code == 200 and "window.FLEX3_SERVER" in page.text and "<title>FLEX3 Light</title>" in page.text
+    assert '<link rel="icon" type="image/png" href="icon.png">' in page.text
+    icon = client.get("/library/icon.png")
+    assert icon.status_code == 200 and icon.headers["content-type"] == "image/png" and icon.content[1:4] == b"PNG"
+    assert client.get("/favicon.ico").headers["content-type"] == "image/x-icon"
     assert client.post("/library/api/recordings", json=[]).status_code == 401
     ticket = client.post("/library/ticket", headers=AUTH).json()
     assert ticket["path"] == f"/library/#ticket={ticket['ticket']}"
