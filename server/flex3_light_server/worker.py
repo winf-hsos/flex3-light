@@ -30,6 +30,7 @@ import pipeline_runner  # noqa: E402
 from pipeline import binaries, cut_rules, edit, files, publish, usage_log  # noqa: E402
 from pipeline import style as styles  # noqa: E402
 
+from . import retention  # noqa: E402
 from .profiles import Store  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class Worker:
         self.runner.video_args = binaries.video_args()      # NVENC with an NVIDIA card, x264 otherwise
         self.runner.start()
         threading.Thread(target=self._watch_style, daemon=True, name="style").start()
+        retention.start(self.sessions.parent, self.runner)    # twelve months, then deleted for good
         return self
 
     # ---------------------------------------------------------- the style of all videos

@@ -164,7 +164,7 @@ class MyRecordings(Recordings):
             self.store.save(self.user_id, modules, prefs)
 
     def _discard(self, folder: Path) -> None:
-        """Into the server's trash, which an administrator empties; nothing is lost by a wrong click."""
+        """Into the server's trash for thirty days (retention.py); nothing is lost by a wrong click."""
         trash = self.data_dir / "trash"
         trash.mkdir(exist_ok=True)
         shutil.move(str(folder), str(trash / f"{folder.name}-{time.strftime('%Y%m%d-%H%M%S')}"))
