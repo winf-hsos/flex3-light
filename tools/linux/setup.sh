@@ -24,7 +24,7 @@ BACKUP_TARGET=""
 NAME=""                            # shown in the app under its connection; default: kept, else the host name
 PYTHON="python3"
 TYPST_VERSION="0.15.1"             # fetched into <root>/tools when typst is not on the PATH
-FFMPEG_VERSION="7.1"               # fetched into <root>/tools/ffmpeg when the system's ffmpeg is older than 7
+FFMPEG_VERSION=""                  # static build for <root>/tools/ffmpeg; default: the oldest BtbN still offers
 APT=1
 
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -101,20 +101,30 @@ chown "$SERVICE_USER:$SERVICE_USER" "$ROOT" "$DATA" "$LOGS" "$TOOLS"
 note "$ROOT  $DATA"
 
 # ------------------------------------------------------------------ ffmpeg
-# the render needs ffmpeg 7 or later (it passes filter scripts as -/filter_complex); Ubuntu 22.04 has
-# 4.4, so a static build goes into <root>/tools/ffmpeg unless the system's is new enough. BtbN's GPL
-# builds carry x264, libass and NVENC.
+# the render needs ffmpeg 7 or later (it passes filter scripts as -/filter_complex). Ubuntu's own
+# package is taken where it is new enough (24.10 and later; 26.04 has 8.0), otherwise a static build
+# goes into <root>/tools/ffmpeg (Ubuntu 22.04 has 4.4, 24.04 has 6.1). BtbN's GPL builds carry x264,
+# libass and NVENC; BtbN keeps only the two newest release lines, so no version is pinned by default.
 step "ffmpeg"
 ffmpeg_major() { "$1" -hide_banner -version 2>/dev/null | sed -n '1s/^ffmpeg version n\{0,1\}\([0-9]*\).*/\1/p'; }
+apt_major() { apt-cache policy ffmpeg 2>/dev/null | sed -n 's/^ *Candidate: \([0-9]*:\)\{0,1\}\([0-9]*\).*/\2/p'; }
 FFMPEG_DIR=""
 if [ -x "$TOOLS/ffmpeg/bin/ffmpeg" ]; then
     FFMPEG_DIR="$TOOLS/ffmpeg/bin"
 elif command -v ffmpeg >/dev/null && [ "$(ffmpeg_major ffmpeg)" -ge 7 ] 2>/dev/null; then
     note "system ffmpeg $(ffmpeg_major ffmpeg) is new enough"
+elif [ "$APT" -eq 1 ] && [ -z "$FFMPEG_VERSION" ] && [ "$(apt_major)" -ge 7 ] 2>/dev/null; then
+    apt-get install -y -qq ffmpeg >/dev/null
+    note "ffmpeg $(ffmpeg_major ffmpeg) from Ubuntu"
 else
+    if [ -z "$FFMPEG_VERSION" ]; then
+        FFMPEG_VERSION="$(curl -fsSL https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest \
+            | grep -o '"name": *"ffmpeg-n[0-9.]*-latest-linux64-gpl-[0-9.]*\.tar\.xz"' \
+            | sed 's/.*-gpl-\([0-9.]*\)\.tar\.xz"/\1/' | sort -V | head -n 1 || true)"
+    fi
     build="ffmpeg-n$FFMPEG_VERSION-latest-linux64-gpl-$FFMPEG_VERSION"
-    curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$build.tar.xz" -o "/tmp/$build.tar.xz" \
-        || { echo "ffmpeg $FFMPEG_VERSION could not be fetched; install ffmpeg 7 or later and run this again." >&2; exit 1; }
+    [ -n "$FFMPEG_VERSION" ] && curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$build.tar.xz" -o "/tmp/$build.tar.xz" \
+        || { echo "ffmpeg ${FFMPEG_VERSION:-(no build found)} could not be fetched; install ffmpeg 7 or later and run this again." >&2; exit 1; }
     rm -rf "$TOOLS/ffmpeg" && mkdir -p "$TOOLS/ffmpeg"
     tar -xJf "/tmp/$build.tar.xz" -C "$TOOLS/ffmpeg" --strip-components=1
     rm -f "/tmp/$build.tar.xz"

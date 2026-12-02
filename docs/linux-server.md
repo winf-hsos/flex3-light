@@ -21,7 +21,7 @@ The text recognition is the same on both: RapidOCR, a Python package in `server/
 
 | What | Why |
 |---|---|
-| ffmpeg 7.1 (static build of BtbN, with x264, libass and NVENC) | the render passes its filter scripts as `-/filter_complex`, which needs ffmpeg 7; Ubuntu 22.04 has 4.4 |
+| ffmpeg 7 or later: Ubuntu's package where it is new enough (26.04 has 8.0), otherwise a static build of BtbN with x264, libass and NVENC (`--ffmpeg-version` picks one, by default the oldest BtbN still offers) | the render passes its filter scripts as `-/filter_complex`, which needs ffmpeg 7; Ubuntu 22.04 has 4.4, 24.04 has 6.1 |
 | Typst 0.15.1 | the summary as PDF; without it the summary has no PDF |
 
 Without a graphics card a lecture renders on the processor with x264, which takes about as long as the lecture on four cores. That is fine for the night, not for many lecturers at once.
