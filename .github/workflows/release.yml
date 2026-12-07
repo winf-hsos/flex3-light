@@ -47,7 +47,10 @@ jobs:
           $version = python -c "from version import __version__; print(__version__)"
           if ("v$version" -ne $env:TAG) { Write-Error "tag $env:TAG, but the version is $version"; exit 1 }
 
-      # ffmpeg with libx264 and NVENC, from BtbN's builds on GitHub: the newest release branch, under the GPL.
+      # ffmpeg with libx264 and NVENC, from BtbN's builds on GitHub, under the GPL: the OLDEST release branch they still
+      # offer, because each newer one asks for a newer NVIDIA driver. 9.1 needs driver 610 and fell back to x264 on
+      # a laptop with 596.98 (2026-12-07), where 8.1 encodes with NVENC; the split then runs on the processor during
+      # the lecture. Older drivers still work, only without NVENC.
       - name: ffmpeg
         shell: pwsh
         env:
@@ -56,7 +59,7 @@ jobs:
           $assets = gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '.assets[].name'
           $name = $assets | Where-Object { $_ -match '^ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-\d+\.\d+\.zip$' } |
             Sort-Object { [int]($_ -replace '^ffmpeg-n(\d+)\.(\d+).*', '$1') }, { [int]($_ -replace '^ffmpeg-n(\d+)\.(\d+).*', '$2') } |
-            Select-Object -Last 1
+            Select-Object -First 1
           if (-not $name) { Write-Error "no win64 GPL build of ffmpeg found at BtbN"; exit 1 }
           Write-Output "ffmpeg: $name"
           gh release download latest --repo BtbN/FFmpeg-Builds --pattern $name --dir "$env:RUNNER_TEMP"
