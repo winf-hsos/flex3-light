@@ -27,6 +27,7 @@ import webview
 webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
 
 from core import APP_DIR, Core, save_settings
+import updates
 
 LOG_FILE = APP_DIR / "flex3-light.log"
 HANG_AFTER = 20             # seconds without a status request from the window count as a hang
@@ -61,13 +62,44 @@ class Api:
         self._normal_rect = None                  # where the window was before it filled the screen
         self._mode = "full"
         self.last_status = time.time()
+        self._updater = updates.Updater(core.settings, core.save, self._may_update, self._quit_for_update,
+                                       lambda: core.options.get("update_check", True))
+        self._updater.start_check()
 
     def data(self):
         return self._core.data()
 
     def status(self):
         self.last_status = time.time()            # the window polls every 250 ms; see watch_for_hangs
-        return self._core.status()
+        return {**self._core.status(), "update": self._updater.state()}
+
+    # ---------------------------------------------------------- new versions (updates.py)
+
+    def _may_update(self) -> str:
+        """Why the app may not end for an update right now, or ""."""
+        if self._core.session is not None:
+            return "Während einer Aufnahme wird nicht aktualisiert. Beende sie zuerst."
+        if self._core.delivery.busy():
+            return "Die letzte Aufnahme wird noch abgelegt. Gleich noch einmal versuchen."
+        return ""
+
+    def _quit_for_update(self) -> None:
+        """The new version has been started and waits for this process to end. What is still being sent to the
+        server goes on at the next start, from the manifest of the recording."""
+        logging.getLogger("flex3-light").warning("ending for the update")
+        os._exit(0)
+
+    def update_check(self):
+        self._updater.start_check(force=True)
+
+    def update_start(self):
+        return self._updater.start_update()
+
+    def update_manual(self):
+        return self._updater.download_manual()
+
+    def update_report_seen(self):
+        self._updater.report_seen()
 
     def select(self, kind, name):
         self._core.select(kind, name)

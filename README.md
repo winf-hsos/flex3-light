@@ -44,16 +44,27 @@ While recording, the window shrinks to a slim bar that turns yellow when paused 
 - **Nothing gets lost on the way.** Every session keeps a manifest, so work interrupted by a closed window, a crash or a missing network continues at the next start. Raw files are deleted only after the archive is written and checked, uploaded parts only after the server has confirmed the complete session.
 - **Configurable folders** for the archive and for the raw recordings, plus an "open in folder" button once a recording is filed.
 - **Moderate load and file size**: hardware encoding on NVIDIA (NVENC) with constant quality, about 3.4 GB per hour for the raw recording. Without an NVIDIA GPU the app falls back to x264, which works on any machine but uses noticeably more CPU.
-- **One file to share**: a single `flex3-light.exe` with ffmpeg built in. It sets up OBS on its own, including the remote control.
+- **One ZIP to share, updated with one click**: a folder `FLEX3 Light` with ffmpeg built in, no setup and no administrator rights. It sets up OBS on its own, including the remote control, and offers new versions itself.
 
-## Quick start (exe)
+## Quick start (ZIP)
 
 1. Install [OBS Studio](https://obsproject.com/) 28 or later, open it once and close the auto-configuration wizard.
-2. Download `flex3-light.exe` from the releases (the public repository is not set up yet) and start it.
+2. Download `FLEX3-Light-<version>.zip` from the [releases](https://github.com/winf-hsos/flex3-light/releases), extract the folder `FLEX3 Light` to a fixed place outside OneDrive (your user folder, for instance) and start `FLEX3 Light.exe` in it. `Bitte zuerst lesen.txt` in the folder says the same in German.
 
-That is all. The exe starts OBS minimized to the tray, switches on OBS's remote control (obs-websocket) with a random password if it is off, and creates its own OBS profile and scene collection named `FLEX3Light`, with a wide 3840×1200 canvas that holds the screen on the left and the webcam on the right. Existing OBS profiles are not touched. If OBS is already running with the remote control switched off, the app asks you to close OBS once so it can switch it on.
+That is all. The app starts OBS minimized to the tray, switches on OBS's remote control (obs-websocket) with a random password if it is off, and creates its own OBS profile and scene collection named `FLEX3Light`, with a wide 3840×1200 canvas that holds the screen on the left and the webcam on the right. Existing OBS profiles are not touched. If OBS is already running with the remote control switched off, the app asks you to close OBS once so it can switch it on.
 
-The exe is not code-signed, so on first start Windows SmartScreen may show "Windows protected your PC"; click **More info → Run anyway**. It takes a few seconds to start because it unpacks itself into a temporary folder.
+The app is not code-signed, so on first start Windows SmartScreen may show "Windows protected your PC"; click **More info → Run anyway**. To keep it at hand, right-click its button in the taskbar while the window is open and choose **Pin to taskbar**.
+
+### New versions
+
+At start, FLEX3 Light asks GitHub whether a newer release has been published (at most every six hours; pre-releases count, drafts do not) and, if so, shows **Version … verfügbar** in the window's foot. The request sends nothing about the lecturer or the recordings, only a User-Agent with the app's version; **Einstellungen, Programm** shows the last result, checks again on request and switches the check at start off. The pill opens what is new, and **Jetzt aktualisieren** does the rest in about a minute, never during a recording (decided by Nicolas on 2026-12-06, after the way Markwise does it):
+
+1. The app downloads `FLEX3-Light-<version>.zip` into the temporary folder and checks its size and the SHA-256 GitHub gives for it.
+2. It unpacks the ZIP next to the program folder, as `FLEX3 Light.neu`, without touching the running program. Unpacked by the app rather than by a browser, the files carry no mark of the web, so Windows asks nothing when they start.
+3. It runs the new `FLEX3 Light.exe --selftest`, which splits an invented two-second recording into screen, camera and program mix with the bundled ffmpeg and loads what the window needs. A version that fails it never replaces one that works.
+4. It starts the new exe and ends. The new program waits until the old one has ended, moves the contents of the program folder to `FLEX3 Light.alt` (the folder itself stays, since Windows refuses to rename a folder that a console or Explorer has open), copies itself into the program folder, deletes `FLEX3 Light.alt` and starts again from the program folder, which removes `FLEX3 Light.neu` and says which version now runs. If any of this fails, the old contents are put back and started, and the app says that the update did not work.
+
+The app starts no script for this, neither PowerShell nor a batch file: a helper script writing into a program folder is what endpoint protection quarantines. The folder keeps its name and place, so a pinned FLEX3 Light starts the new version. What is still being sent to the server continues at the next start, from the recording's manifest. Where nothing can be created next to the program folder, the update stops before it changes anything and the dialog offers **Von Hand aktualisieren**: it saves the ZIP into the Downloads folder with a text file of the steps next to it and shows both in Explorer. Settings, profile, log and recordings are not in the program folder and are not touched. Run from source, the app shows a new version too but offers no update; update with `git pull` there.
 
 ## Running from source
 
@@ -69,13 +80,13 @@ python recorder.py
 
 `flex3-light.cmd` starts it without a console window. `python tools/start_menu.py` adds a Start menu entry with the app's icon and window ID, which can then be pinned to the taskbar ("An Taskleiste anheften"; Windows does not let programs pin themselves). `python tools/setup_obs.py` checks the OBS connection and lists the devices OBS sees. The app reads the remote-control password from OBS's own configuration; the environment variable `OBS_WEBSOCKET_PASSWORD` works as a fallback. The password is never printed.
 
-To build the exe yourself, install PyInstaller and run:
+To build the app yourself, install PyInstaller and run:
 
 ```bash
-python tools/build_exe.py
+python tools/build_exe.py --zip
 ```
 
-It bundles ffmpeg and Typst from your `PATH` and writes `dist/flex3-light.exe` (about 115 MB).
+It bundles ffmpeg from your `PATH` (or `--ffmpeg <ffmpeg.exe>`) and writes the folder `dist/FLEX3 Light` and `dist/FLEX3-Light-<version>.zip`. Releases are not built by hand but by `.github/workflows/release.yml` on a Windows machine of GitHub: bump `__version__` in `version.py`, push the tag `v<version>`, and the workflow runs the tests, builds the ZIP, runs the self-test of the built app as a browser download leaves it, updates a copy of the app with the new ZIP end to end (`FLEX3 Light.exe --install-zip <zip>`) and attaches the ZIP to the release of the tag, which it creates as a draft pre-release if there is none. The apps see the release once it is published.
 
 ## Usage
 
@@ -132,7 +143,10 @@ The current term is derived from the date: winter term from 1 September to the e
 | `split.py` | ffmpeg split into screen and camera track and the program mix, freezing the Alt+Tab spans, and joining parts without re-encoding; also usable on the command line |
 | `tests/` | Tests for the server and for the whole delivery without OBS (`python -m pytest tests`, needs `requirements-dev.txt`) |
 | `tools/benchmark.py` | Test recording that measures CPU, GPU and encoder load |
-| `tools/build_exe.py` | Builds the single exe with PyInstaller |
+| `updates.py` | Whether a newer release is on GitHub, and the one-click update without a helper script |
+| `version.py` | The app's version; a release tag must match it |
+| `packaging/` | Entry point of the built app with `--selftest` (`launcher.py`), `FLEX3 Light.exe.config` for ZIPs with the mark of the web, the read-me of the ZIP |
+| `tools/build_exe.py` | Builds the app folder and the release ZIP with PyInstaller |
 | `tools/make_icon.py` | Draws the app icon (`assets/icon.ico`, `assets/icon.png`): the blue square with the white dot from the window's head; the window sets it at start, so the taskbar shows it also when run from source |
 
 Hiding Alt+Tab needs a small correction: the time OBS reports runs about 0.55 seconds ahead of the picture that ends up in the file, so the detected spans are shifted by that delay and padded a little on both sides before they are frozen.

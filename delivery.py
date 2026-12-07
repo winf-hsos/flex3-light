@@ -32,8 +32,8 @@ from typing import Callable
 import split
 from pipeline import cut_rules
 from server_client import ServerClient, ServerError
+from version import __version__ as VERSION
 
-VERSION = "0.1.0"
 SEGMENT_MINUTES = 1         # OBS splits the recording this often
 SETTLE = 3.0                # a finished segment must be untouched this long before it is read
 RETRY = (5, 15, 30, 60)     # seconds between attempts while the server is unreachable

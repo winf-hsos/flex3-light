@@ -1,0 +1,152 @@
+# Builds the Windows app for a release and attaches FLEX3-Light-<version>.zip to it.
+#
+# Push a tag such as v0.2.0; it must match __version__ in version.py. The workflow tests, builds, checks the built app
+# as a browser download leaves it, runs the one-click update end to end and attaches the ZIP to the release of the
+# tag, which it creates as a draft pre-release when there is none yet. Publishing the release stays a step by hand:
+# only a published release is offered to the apps (updates.py). To build an existing tag again, run the workflow by
+# hand with that tag. Built here and not on a computer of the university, whose endpoint protection takes a freshly
+# built program for an attack (2026-11-16).
+
+name: Release build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release to build, e.g. v0.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt pyinstaller
+
+      - name: Tag and version agree
+        shell: pwsh
+        run: |
+          $version = python -c "from version import __version__; print(__version__)"
+          if ("v$version" -ne $env:TAG) { Write-Error "tag $env:TAG, but the version is $version"; exit 1 }
+
+      # ffmpeg with libx264 and NVENC, from BtbN's builds on GitHub: the newest release branch, under the GPL.
+      - name: ffmpeg
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '.assets[].name'
+          $name = $assets | Where-Object { $_ -match '^ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-\d+\.\d+\.zip$' } |
+            Sort-Object { [int]($_ -replace '^ffmpeg-n(\d+)\.(\d+).*', '$1') }, { [int]($_ -replace '^ffmpeg-n(\d+)\.(\d+).*', '$2') } |
+            Select-Object -Last 1
+          if (-not $name) { Write-Error "no win64 GPL build of ffmpeg found at BtbN"; exit 1 }
+          Write-Output "ffmpeg: $name"
+          gh release download latest --repo BtbN/FFmpeg-Builds --pattern $name --dir "$env:RUNNER_TEMP"
+          Expand-Archive (Join-Path $env:RUNNER_TEMP $name) (Join-Path $env:RUNNER_TEMP "ffmpeg")
+          $bin = (Get-ChildItem (Join-Path $env:RUNNER_TEMP "ffmpeg") -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+          & (Join-Path $bin "ffmpeg.exe") -hide_banner -version | Select-Object -First 1
+          Add-Content $env:GITHUB_PATH $bin
+          Add-Content $env:GITHUB_ENV "FFMPEG_EXE=$(Join-Path $bin 'ffmpeg.exe')"
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Build the app and the ZIP
+        run: python tools/build_exe.py --ffmpeg "${{ env.FFMPEG_EXE }}" --zip
+
+      # The app is tested as a browser download extracted with "Extract All" leaves it: every file carries the mark
+      # of the web, under which .NET refuses to load the window's assemblies without FLEX3 Light.exe.config.
+      - name: Self-test of the built app, as downloaded
+        shell: pwsh
+        run: |
+          $app = "dist\FLEX3 Light"
+          Get-ChildItem $app -Recurse -File | ForEach-Object {
+            Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+          }
+          # Started directly, not through the shell: for a marked exe the shell asks "Open File - Security Warning",
+          # which nobody answers here. A person clicks through that (or SmartScreen) and then runs the same process.
+          function Test-App([string] $name) {
+            $folder = Join-Path $env:RUNNER_TEMP $name
+            $start = [System.Diagnostics.ProcessStartInfo]::new((Resolve-Path "$app\FLEX3 Light.exe").Path,
+                                                                "--selftest `"$folder`"")
+            $start.UseShellExecute = $false
+            $process = [System.Diagnostics.Process]::Start($start)
+            if (-not $process.WaitForExit(300000)) { $process.Kill(); throw "the self-test ($name) took longer than 5 minutes" }
+            Get-Content (Join-Path $folder "selftest.txt") -Raw
+          }
+          # Without the config the marked app has to fail; otherwise the mark had no effect here and the test below
+          # would prove nothing.
+          Rename-Item "$app\FLEX3 Light.exe.config" "FLEX3 Light.exe.config.off"
+          $without = Test-App "selftest-without-config"
+          Rename-Item "$app\FLEX3 Light.exe.config.off" "FLEX3 Light.exe.config"
+          Write-Output "without FLEX3 Light.exe.config: $($without.Split("`n")[0])"
+          if ($without.StartsWith("ok")) { Write-Error "the marked app ran without FLEX3 Light.exe.config"; exit 1 }
+          $report = Test-App "selftest"
+          Write-Output $report
+          if (-not $report.StartsWith("ok")) { exit 1 }
+
+      # "Jetzt aktualisieren" without the download: a copy of the app puts the release in the ZIP in its place, as it
+      # does on a lecturer's computer (updates.py). The new version is not started afterwards, since there is nobody
+      # to close its window.
+      - name: One-click update, end to end
+        shell: pwsh
+        env:
+          FLEX3_LIGHT_UPDATE_NO_START: "1"
+          FLEX3_LIGHT_HOME: ${{ runner.temp }}\flex3-light-home
+        run: |
+          $place = Join-Path $env:RUNNER_TEMP "update-test"
+          New-Item -ItemType Directory $place | Out-Null
+          Copy-Item "dist\FLEX3 Light" (Join-Path $place "FLEX3 Light") -Recurse
+          Set-Content (Join-Path $place "FLEX3 Light\old.txt") "the version before"
+          $zip = (Resolve-Path "dist/FLEX3-Light-$($env:TAG.TrimStart('v')).zip").Path
+          $report = Join-Path $env:FLEX3_LIGHT_HOME "update-report.json"
+          $start = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $place "FLEX3 Light\FLEX3 Light.exe"), "--install-zip `"$zip`"")
+          $start.UseShellExecute = $false
+          $process = [System.Diagnostics.Process]::Start($start)
+          if (-not $process.WaitForExit(600000)) { $process.Kill(); throw "--install-zip took longer than 10 minutes" }
+          if ($process.ExitCode -ne 0) { Get-Content $report -ErrorAction SilentlyContinue; throw "--install-zip failed" }
+          $deadline = (Get-Date).AddMinutes(5)
+          while (-not (Test-Path $report) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $report)) {
+            Get-ChildItem $place | ForEach-Object { $_.Name }
+            Get-Process "FLEX3 Light" -ErrorAction SilentlyContinue | Stop-Process -Force
+            throw "the new version left no report within 5 minutes"
+          }
+          Get-Content $report
+          $result = Get-Content $report | ConvertFrom-Json
+          if (-not $result.ok) { throw "the update did not finish: $($result.error)" }
+          if (Test-Path (Join-Path $place "FLEX3 Light\old.txt")) { throw "the old version is still in place" }
+          if (Test-Path (Join-Path $place "FLEX3 Light.alt")) { throw "the old folder was not removed" }
+          if (-not (Test-Path (Join-Path $place "FLEX3 Light\FLEX3 Light.exe"))) { throw "no FLEX3 Light.exe after the update" }
+          Get-ChildItem $place | ForEach-Object { $_.Name }
+
+      - name: Attach the ZIP to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "dist/FLEX3-Light-$($env:TAG.TrimStart('v')).zip"
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --draft --prerelease --verify-tag `
+              --title "FLEX3 Light $($env:TAG.TrimStart('v'))" --notes "Notes follow."
+          }
+          gh release upload $env:TAG $zip --clobber --repo $env:GITHUB_REPOSITORY

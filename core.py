@@ -218,7 +218,8 @@ class Core:
         self.topic = ""
         self.options = {"hide_taskbar": self.settings.get("hide_taskbar", True),
                         "hide_alttab": self.settings.get("hide_alttab", True),
-                        "desktop_audio": self.settings.get("desktop_audio", True)}   # the computer's sound
+                        "desktop_audio": self.settings.get("desktop_audio", True),   # the computer's sound
+                        "update_check": self.settings.get("update_check", True)}     # ask GitHub at start (updates.py)
         self.session = None                       # delivery.Session while recording
         self.offset: float | None = None          # wall clock minus recording time
         self.alttab_start: float | None = None

@@ -1,0 +1,59 @@
+FLEX3 Light {version}
+
+Vorher
+
+OBS Studio 28 oder neuer muss installiert sein (https://obsproject.com). OBS einmal
+öffnen, den Einrichtungsassistenten schließen und OBS wieder beenden. Alles Weitere
+richtet FLEX3 Light selbst ein.
+
+Neu installieren
+
+1. Den ganzen Ordner "FLEX3 Light" aus dem ZIP an einen festen Ort außerhalb von
+   OneDrive entpacken, am besten in den eigenen Benutzerordner (C:\Users\<Benutzername>).
+   Dokumente und Desktop liegen an der Hochschule meist in OneDrive, das dann einige
+   hundert Programmdateien synchronisieren würde. Nicht direkt aus dem ZIP starten, weil
+   FLEX3 Light.exe den Ordner _internal daneben braucht.
+
+   Tipp vor dem Entpacken: Rechtsklick auf die ZIP, "Eigenschaften", unten bei "Sicherheit"
+   das Häkchen "Zulassen" setzen und "OK". Dann fragt Windows beim Start nicht nach.
+
+2. FLEX3 Light.exe doppelklicken. Weil das Programm nicht signiert ist, kann Windows beim
+   ersten Start "Der Computer wurde durch Windows geschützt" melden: auf "Weitere
+   Informationen" und dann "Trotzdem ausführen" klicken.
+
+3. Wer FLEX3 Light öfter braucht, klickt bei geöffnetem Fenster mit der rechten Maustaste
+   auf das Symbol in der Taskleiste und wählt "An Taskleiste anheften".
+
+4. Unter "Einstellungen", "Server" den Verbindungscode eintragen, den du für den
+   FLEX3-Server bekommen hast.
+
+Neue Fassungen
+
+FLEX3 Light meldet beim Start, wenn es eine neue Fassung gibt, unten im Fenster. Ein Klick
+auf "Jetzt aktualisieren" genügt: FLEX3 Light lädt die neue Fassung, prüft sie und startet
+neu. Während einer Aufnahme wird nicht aktualisiert.
+
+Klappt das einmal nicht, von Hand:
+1. FLEX3 Light schließen.
+2. Den bisherigen Ordner "FLEX3 Light" umbenennen, etwa in "FLEX3 Light alt".
+3. Das neue ZIP mit Rechtsklick und "Alle extrahieren ..." in den Ordner entpacken, in dem
+   der alte Ordner lag. Dort entsteht wieder ein Ordner "FLEX3 Light".
+4. FLEX3 Light.exe starten; ein angeheftetes FLEX3 Light startet die neue Fassung von selbst.
+5. Läuft alles, den alten Ordner löschen.
+
+FLEX3 Light braucht kein Python und keine Administratorrechte. Einstellungen und Protokoll
+liegen in %APPDATA%\flex3-light, die Aufnahmen in dem Ordner, den du unter "Einstellungen"
+gewählt hast; beim Ersetzen des Programmordners bleiben sie unberührt.
+
+Startet FLEX3 Light nicht oder bricht die Aufnahme ab, hilft ein Selbsttest: in der
+Eingabeaufforderung im Ordner "FLEX3 Light"
+
+    "FLEX3 Light.exe" --selftest %TEMP%\flex3-light-test
+
+ausführen und die Datei selftest.txt aus %TEMP%\flex3-light-test zurückschicken, dazu
+%APPDATA%\flex3-light\flex3-light.log.
+
+FLEX3 Light steht unter der MIT-Lizenz (Datei LICENSE in _internal); der Quelltext liegt
+unter https://github.com/winf-hsos/flex3-light. Es enthält ffmpeg (https://ffmpeg.org) in
+einer Fassung unter der GNU General Public License, Version 3, gebaut von
+https://github.com/BtbN/FFmpeg-Builds, wo auch ihr Quelltext zu finden ist.

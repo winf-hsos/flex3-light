@@ -89,6 +89,27 @@
   .conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--mist); flex: none; }
   .conn.online::before { background: var(--green); }
   .conn.offline::before { background: var(--amber); }
+  /* a newer version: a quiet pill in the foot that opens the update dialog (updates.py) */
+  .update-pill { flex: none; display: none; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+    background: var(--sky); color: var(--deep); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .update-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
+  .update-pill:hover { background: var(--blue); color: #fff; }
+  .update-pill:hover::before { background: #fff; }
+  .update-pill.show { display: inline-flex; }
+  .modal.update { width: min(520px, 100%); }
+  .update-notes { max-height: 210px; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 10px;
+    background: var(--paper); border: 1px solid var(--line); white-space: pre-wrap; font: inherit; font-size: 12.5px;
+    color: var(--ink); user-select: text; }
+  .update-notes:empty { display: none; }
+  .update-progress { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .update-progress div { height: 100%; width: 0; background: var(--blue); transition: width .25s; }
+  .update-progress.indeterminate div { width: 35%; animation: slide 1.2s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+  .modal .update-error { color: var(--red); white-space: pre-wrap; max-height: 120px; overflow: auto; user-select: text; }
+  .modal .update-error:empty, .modal .update-state:empty { display: none; }
+  .modal-buttons .left { margin-right: auto; }
+  .version-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .version-row b { font-variant-numeric: tabular-nums; }
 
   main { display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
   .topbar { display: flex; align-items: flex-start; gap: 8px; padding: 14px 10px 8px 24px; }
@@ -835,6 +856,12 @@
             <div class="section-note">Deine Module, wie der Server schneidet, welche Untertitel entstehen und wie die Videos aussehen, stellst du auf dem FLEX3-Server im Browser ein, dort, wo du auch deine Aufnahmen siehst.</div>
             <div class="key-actions"><button class="btn" onclick="openInBrowser('settings')"><svg class="i"><use href="#i-out"/></svg>Im Browser einstellen</button><span class="hint" id="settingsNote"></span></div>
           </div>
+          <div class="panel section app-only">
+            <div class="panel-head"><h2>Programm</h2></div>
+            <div class="version-row"><span>FLEX3 Light <b id="appVersion"></b></span><span class="hint" id="updateResult"></span></div>
+            <label class="toggle"><input type="checkbox" id="update_check" onchange="setOption(this)"><span class="knob"></span><span><b>Beim Start nach neuen Fassungen suchen</b><small>Fragt GitHub höchstens alle sechs Stunden, ob es eine neue Fassung gibt. Dabei wird nichts über dich oder deine Aufnahmen gesendet.</small></span></label>
+            <div class="key-actions"><button class="link" id="updateCheckNow" onclick="checkUpdateNow()">Jetzt prüfen</button><button class="link" id="updateOpen" onclick="openUpdate()">Neue Fassung ansehen</button></div>
+          </div>
         </div>
         <div class="settings-col">
           <div class="panel section app-only" id="serverPanel">
@@ -877,6 +904,7 @@
   <footer class="server-card app-only" id="serverCard">
     <span class="conn" id="conn"></span>
     <span class="server-id" id="serverId"><b id="serverName"></b><span id="serverVersion"></span></span>
+    <button class="update-pill" id="updatePill" onclick="openUpdate()"></button>
     <span class="hint" id="toServerNote"></span>
     <button class="to-server" id="toServer" onclick="toServer()"><span><b id="toServerTitle"></b><small id="toServerText"></small></span><svg class="i"><use href="#i-out"/></svg></button>
   </footer>
@@ -914,6 +942,23 @@
   </div>
 </div>
 
+<!-- a newer version of the app: what is new, and the update with one click (updates.py) -->
+<div class="modal-backdrop" id="updateModal">
+  <div class="modal update" role="dialog" aria-modal="true" aria-labelledby="updateTitle">
+    <h2 id="updateTitle"></h2>
+    <p id="updateText"></p>
+    <pre class="update-notes" id="updateNotes"></pre>
+    <p class="update-state" id="updateState"></p>
+    <div class="update-progress" id="updateProgress"><div id="updateBar"></div></div>
+    <p class="update-error" id="updateError"></p>
+    <div class="modal-buttons">
+      <button class="btn left" id="updateManual" onclick="updateByHand()">Von Hand aktualisieren</button>
+      <button class="btn" id="updateClose" onclick="closeUpdate()">Später</button>
+      <button class="btn primary" id="updateNow" onclick="startUpdate()">Jetzt aktualisieren</button>
+    </div>
+  </div>
+</div>
+
 <script>
   // The same page runs on the FLEX3 server (window.FLEX3_SERVER, set by the server, phase 4 of the
   // separation of app and server): there it shows only "Meine Aufnahmen", and api().<call>(...)
@@ -948,6 +993,97 @@
     connecting: ["Verbinde …", "Der Server wird gesucht"],
     online: ["Mit dem Server verbunden", "Aufnahmen und Module werden abgeglichen"],
     offline: ["Server nicht erreichbar", "Aufnahmen und Änderungen an den Modulen werden übertragen, sobald er wieder da ist"]};
+
+  // ---------------------------------------------------------------- new versions (updates.py)
+  // The app asks GitHub at start; st.update says what it found and how far an update is. The foot shows
+  // a pill once a newer version is there, the dialog does the rest; the recording is never interrupted.
+  let update = null, updateOpen = false, reportShown = false;
+  const UPDATE_PHASES = {download: "Wird heruntergeladen", unpack: "Wird entpackt …",
+    check: "Die neue Fassung prüft sich selbst, das dauert bis zu einer Minute …", restart: "FLEX3 Light startet neu …"};
+  function renderUpdate(u, recording) {
+    update = u;
+    const r = u.result || {}, rel = r.latest || {};
+    $("updatePill").textContent = "Neue Fassung " + (rel.version || "");   // "Version" in the foot is the server's
+    $("updatePill").classList.toggle("show", !!r.newer && !recording);
+    $("updatePill").title = "Was neu ist und Aktualisieren mit einem Klick";
+    $("appVersion").textContent = u.current;
+    const when = r.checked ? new Date(r.checked * 1000).toLocaleString("de-DE", {dateStyle: "short", timeStyle: "short"}) : "";
+    $("updateResult").textContent = u.checking ? "Wird geprüft …"
+      : !u.result ? (u.enabled ? "Noch nicht geprüft." : "")
+      : r.newer ? "Version " + rel.version + " ist verfügbar."
+      : r.error ? "GitHub war beim Prüfen am " + when + " nicht erreichbar."
+      : "Das ist die neueste Fassung (geprüft am " + when + ").";
+    $("updateOpen").style.display = r.newer ? "" : "none";
+    $("updateCheckNow").disabled = u.checking;
+    if (u.report && !reportShown) { reportShown = true; showUpdateReport(u.report); return; }
+    if (updateOpen && !$("updateModal").dataset.report) fillUpdate();
+  }
+  function fillUpdate() {
+    const u = update, r = u.result || {}, rel = r.latest || {};
+    const busy = !!u.phase && u.phase !== "failed";
+    $("updateTitle").textContent = "FLEX3 Light " + rel.version;
+    $("updateText").textContent = !u.frozen
+      ? "Du hast " + u.current + ". FLEX3 Light läuft hier aus dem Quellcode; dort wird mit git pull aktualisiert."
+      : busy ? "FLEX3 Light lädt die neue Fassung, prüft sie und startet dann neu. Deine Einstellungen und Aufnahmen bleiben, wo sie sind."
+      : "Du hast " + u.current + ". Was neu ist:";
+    // the release notes are Markdown; shown as plain text without its marks
+    $("updateNotes").textContent = busy ? "" : (rel.notes || "").replace(/\r/g, "").replace(/^#+\s*/gm, "")
+      .replace(/^\s*[-*]\s+/gm, "• ").replace(/\*\*|__|`/g, "").trim();
+    const pct = u.phase === "download" && u.progress ? " " + Math.round(u.progress * 100) + " %" : u.phase === "download" ? " …" : "";
+    $("updateState").textContent = busy ? UPDATE_PHASES[u.phase] + pct
+      : u.manual ? "Gespeichert: " + u.manual + ". Die Anleitung liegt daneben; schließe FLEX3 Light und folge ihr." : "";
+    $("updateProgress").style.display = busy ? "" : "none";
+    $("updateProgress").classList.toggle("indeterminate", busy && u.phase !== "download");
+    $("updateBar").style.width = u.phase === "download" ? Math.round(u.progress * 100) + "%" : "";
+    $("updateError").textContent = u.phase === "failed" ? "Das hat nicht geklappt: " + u.error : "";
+    $("updateManual").style.display = u.phase === "failed" && u.frozen && !u.manual ? "" : "none";
+    $("updateClose").textContent = busy ? "Ausblenden" : "Später";
+    $("updateNow").style.display = u.frozen && !busy && r.newer ? "" : "none";
+    $("updateNow").textContent = u.phase === "failed" ? "Erneut versuchen" : "Jetzt aktualisieren";
+  }
+  function openUpdate() {
+    if (!update || !(update.result || {}).newer) return;
+    delete $("updateModal").dataset.report;
+    updateOpen = true; fillUpdate();
+    $("updateModal").classList.add("open");
+    $(update.frozen ? "updateNow" : "updateClose").focus();
+  }
+  function closeUpdate() {
+    updateOpen = false;
+    $("updateModal").classList.remove("open");
+    if ($("updateModal").dataset.report) { delete $("updateModal").dataset.report; api().update_report_seen(); }
+  }
+  async function startUpdate() {
+    $("updateNow").disabled = true;
+    const error = await api().update_start();
+    $("updateNow").disabled = false;
+    if (error) $("updateError").textContent = error;
+  }
+  async function updateByHand() {
+    $("updateManual").disabled = true;
+    $("updateState").textContent = "Wird in deinen Download-Ordner geladen …";
+    const error = await api().update_manual();
+    $("updateManual").disabled = false;
+    if (error) $("updateError").textContent = error;
+  }
+  function checkUpdateNow() { api().update_check(); }
+  function showUpdateReport(report) {
+    const m = $("updateModal");
+    m.dataset.report = "1";
+    $("updateTitle").textContent = report.ok ? "FLEX3 Light ist jetzt auf " + report.to : "Das Update hat nicht geklappt";
+    $("updateText").textContent = report.ok ? "Aktualisiert von " + report.from + ". Einstellungen und Aufnahmen sind unverändert."
+      : "Es läuft weiter die bisherige Fassung " + report.from + ". Du kannst es noch einmal versuchen oder von Hand aktualisieren.";
+    $("updateNotes").textContent = "";
+    $("updateState").textContent = "";
+    $("updateProgress").style.display = "none";
+    $("updateError").textContent = report.ok ? "" : report.error || "";
+    $("updateManual").style.display = "none";
+    $("updateNow").style.display = "none";
+    $("updateClose").textContent = "OK";
+    updateOpen = true;
+    m.classList.add("open");
+    $("updateClose").focus();
+  }
 
   // ---------------------------------------------------------------- questions
   // ask({title, text, confirm, danger}) -> Promise<bool>. Esc, the backdrop and "Abbrechen" say no;
@@ -3176,6 +3312,7 @@
       document.body.classList.toggle("recording", st.recording);
       document.body.classList.toggle("asking", st.recording && st.asking);
       showConnection(st);
+      if (st.update) renderUpdate(st.update, st.recording);
       if (st.devices_stamp !== devicesStamp) {              // a camera, microphone or screen came or went
         const first = devicesStamp === undefined;
         devicesStamp = st.devices_stamp;
