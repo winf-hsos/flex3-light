@@ -42,6 +42,12 @@ VERSION_INFO = """VSVersionInfo(
 """
 
 
+# Left out of the app. The text recognition of the server's pipeline (RapidOCR with OpenCV, onnxruntime and Shapely)
+# came along through the lazy import in pipeline/ocr.py, which the app never runs, and made up some 180 of 418 MB in
+# 0.2.1; numpy and Pillow stay, since pipeline modules the app imports load them at the top.
+EXCLUDED = ("pytest", "matplotlib", "IPython", "rapidocr", "cv2", "onnxruntime", "shapely", "pyclipper", "omegaconf")
+
+
 def build(ffmpeg: Path) -> Path:
     work = ROOT / "build"
     work.mkdir(exist_ok=True)
@@ -54,13 +60,16 @@ def build(ffmpeg: Path) -> Path:
                "--name", NAME, "--icon", str(ROOT / "assets" / "icon.ico"), "--version-file", str(version_file),
                "--paths", str(ROOT), "--add-binary", f"{ffmpeg};.", "--collect-all", "webview",
                *[arg for source, target in data for arg in ("--add-data", f"{source};{target}")],
-               "--exclude-module", "pytest", "--exclude-module", "matplotlib", "--exclude-module", "IPython",
+               *[arg for module in EXCLUDED for arg in ("--exclude-module", module)],
                "--distpath", str(ROOT / "dist"), "--workpath", str(work), "--specpath", str(work),
                str(ROOT / "packaging" / "launcher.py")]
     print("+", subprocess.list2cmdline(command), flush=True)
     subprocess.run(command, check=True, cwd=ROOT)
     app = ROOT / "dist" / NAME
     shutil.copy2(ROOT / "packaging" / f"{EXE}.config", app / f"{EXE}.config")
+    slipped = [name for name in ("cv2", "onnxruntime", "rapidocr", "shapely") if (app / "_internal" / name).exists()]
+    if slipped:
+        sys.exit(f"the server's text recognition slipped into the app: {', '.join(slipped)}")
     return app
 
 
