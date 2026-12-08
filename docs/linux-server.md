@@ -37,12 +37,13 @@ sudo bash /tmp/flex3-light/tools/linux/setup.sh --url https://flex3.example.org
 
 It creates the system user `flex3`, clones the code to `/opt/flex3-light/code` as that user, builds the Python environment, writes `config.json` and an empty `secrets.json` (readable by `flex3` and root only), and enables three units: the server, which starts at boot and again ten seconds after it ends; the update timer every quarter of an hour; and with `--backup-target` the backup at 03:00. Running it again is safe and keeps code, data and keys. Options: `--data` for the data folder, `--host 0.0.0.0` to be reached without a proxy, `--port`, `--name`, `--ref`, `--python` for another interpreter, `--no-apt`.
 
-Then put the keys into `secrets.json` and restart:
+Then put the keys into `secrets.json`:
 
 ```bash
-sudo nano /opt/flex3-light/secrets.json
-sudo systemctl restart flex3-light
+sudo bash /opt/flex3-light/code/tools/linux/keys.sh
 ```
+
+It asks for the OpenAI, AssemblyAI and ElevenLabs key one after the other without showing them (Enter keeps a key as it is), tries each with a harmless read request to its service, reports `ok` or `failed (401) - key rejected`, and restarts the server. A rejected key is usually one copied incompletely; running it again asks only for what is to change. `keys.sh --check` checks the keys without asking.
 
 The server logs to `/opt/flex3-light/logs/server.log` as on Windows; `journalctl -u flex3-light` shows what happens before the log is open.
 

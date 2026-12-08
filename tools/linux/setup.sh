@@ -179,7 +179,7 @@ chown "$SERVICE_USER:$SERVICE_USER" "$CONFIG"
 note "$CONFIG"
 if [ ! -f "$SECRETS" ]; then
     echo '{"openai": "", "assemblyai": "", "elevenlabs": ""}' > "$SECRETS"
-    warn "secrets.json created empty: put the project's keys in, then: systemctl restart flex3-light"
+    warn "secrets.json created empty: put the project's keys in with: sudo bash $CODE/tools/linux/keys.sh --root $ROOT"
 fi
 chown "$SERVICE_USER:$SERVICE_USER" "$SECRETS"
 chmod 600 "$SECRETS"
