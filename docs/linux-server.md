@@ -50,6 +50,16 @@ The server logs to `/opt/flex3-light/logs/server.log` as on Windows; `journalctl
 
 By default the server listens on `127.0.0.1:8765` only, and Caddy in front of it terminates TLS on 443 (`tools/linux/Caddyfile.example`, with the university's certificate or Let's Encrypt). Caddy is installed from its own package source (see caddyserver.com, "Install", Debian and Ubuntu). Caddy sets no limit on request bodies, so the uploads pass.
 
+`tools/linux/caddy.sh` sets Caddy up: it installs it from that package source, writes `/etc/caddy/Caddyfile` for the server's name and takes the certificate by ACME from the CA the computing centre gives access to (HARICA at Hochschule Osnabrück, an EAB key per name, no open port needed for it):
+
+```bash
+sudo bash /opt/flex3-light/code/tools/linux/caddy.sh --name flex3.example.org
+sudo nano /etc/caddy/acme.env          # the ACME address, key ID and HMAC key from the computing centre's mail
+sudo bash /opt/flex3-light/code/tools/linux/caddy.sh --name flex3.example.org
+```
+
+The first run leaves `/etc/caddy/acme.env` (root only) with empty values and Caddy stopped; the access is typed into the file by hand, so it never stands in a command line, a log or the repository. The second run checks the configuration and starts Caddy, which fetches the certificate at once (`journalctl -u caddy -f`) and renews it by itself. `--letsencrypt` takes Let's Encrypt instead, which needs port 80 from outside. When the server is reached under its name with https, the address in `config.json` and in the connection codes is `https://<name>`: `setup.sh --url https://<name>` once more.
+
 ### Testing over the VPN before any port is open
 
 The computing centre's firewall may let only SSH through, even from the VPN. The server can be tested anyway through an SSH tunnel from the laptop:
