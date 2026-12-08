@@ -6,7 +6,7 @@
 <title>Verwaltung · FLEX3</title>
 <link rel="icon" type="image/png" href="../icon.png">
 <!-- The page "Verwaltung" of the FLEX3 Light server (since 2026-12-08): lecturers, their connection
-     codes and devices, for lecturers marked as admin. It is opened from "Meine Aufnahmen" in the same
+     codes, devices with the logs their app sent, and their recordings to watch, for lecturers marked as admin. It is opened from "Meine Aufnahmen" in the same
      tab and uses that page's session (sessionStorage "flex3-page"), so it has no sign-in of its own.
      Colours, type and the menu on the left follow ui.html in its server mode, so the page looks like
      one more page of "Meine Aufnahmen"; the other menu entries lead back there. -->
@@ -88,6 +88,23 @@
   .device + .device { margin-top: 4px; }
   .device .gone { color: var(--mist); text-decoration: line-through; }
   .empty { color: var(--slate); padding: 30px 0; text-align: center; }
+  .logs { display: flex; gap: 10px; margin: 1px 0 2px; }
+  .logs a { white-space: nowrap; color: var(--blue); font-size: 12px; font-weight: 600; text-decoration: none; }
+  .logs a:hover { text-decoration: underline; }
+  .head { display: flex; align-items: baseline; gap: 12px; }
+  .head h2 { flex: 1; }
+  .recs { margin-top: 10px; }
+  .rec { display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; align-items: baseline; width: 100%; text-align: left;
+    padding: 9px 10px; border: 0; border-bottom: 1px solid var(--line); background: none; font: inherit; color: inherit; cursor: pointer; }
+  .rec:hover { background: var(--hover); }
+  .rec.open { background: var(--sky); }
+  .rec .title { font-weight: 600; }
+  .player { padding: 12px 10px 16px; border-bottom: 1px solid var(--line); }
+  .player video { display: block; width: 100%; max-height: 62vh; background: #000; border-radius: 10px; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .tab { height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
+    font: 500 12px var(--text); color: var(--ink); cursor: pointer; }
+  .tab.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 </style>
 </head>
 <body>
@@ -128,13 +145,20 @@
     <section class="panel">
       <h2>Lehrende</h2>
       <p class="note">Ein Code gilt einmal und 14 Tage lang, für ein Gerät. Ein gesperrtes Gerät kann nichts mehr senden; die Person
-        verbindet es mit einem neuen Code wieder.</p>
+        verbindet es mit einem neuen Code wieder. Die Protokolle schickt FLEX3 Light nach jedem Start und jeder Aufnahme.</p>
       <table>
         <thead><tr><th>Person</th><th>Aufnahmen</th><th>Geräte</th><th>Offene Codes</th><th></th></tr></thead>
         <tbody id="people"></tbody>
       </table>
       <div class="empty" id="nobody" style="display:none">Noch niemand angelegt.</div>
       <div class="hint" id="listMsg"></div>
+    </section>
+
+    <section class="panel" id="recPanel" style="display:none">
+      <div class="head"><h2 id="recTitle"></h2><button class="link" id="recClose">Schließen</button></div>
+      <p class="note">Nur zum Ansehen: Schnitt, Veröffentlichen und Löschen bleiben bei der Person selbst.</p>
+      <div class="recs" id="recs"></div>
+      <div class="hint" id="recMsg"></div>
     </section>
   </div>
   </div>
@@ -205,12 +229,27 @@
           line.append(lock);
         }
         devices.append(line);
+        const kinds = Object.keys(d.logs || {});
+        if (kinds.length) {
+          const logs = el("div", "logs");
+          for (const kind of kinds) {
+            const a = el("a", "", kind === "app" ? "App-Protokoll" : "OBS-Protokoll");
+            a.title = "gesendet " + when(d.logs[kind].at);
+            a.href = `log/${encodeURIComponent(d.id)}/${kind}?s=${encodeURIComponent(session)}`;
+            a.target = "_blank"; a.rel = "noopener";
+            logs.append(a);
+          }
+          devices.append(logs);
+        }
       }
       const invites = p.invites.count ? `${p.invites.count}, bis ${day(p.invites.until)}` : "–";
       const act = el("td", "act"), again = el("button", "btn", "Neuer Code");
       again.onclick = () => newCode(p, again);
       act.append(again);
-      tr.append(who, el("td", "num", String(p.recordings)), devices, el("td", "num sub", invites), act);
+      const recs = el("td", "num");
+      recs.append(el("div", "", String(p.recordings)));
+      if (p.recordings) { const look = el("button", "link", "Ansehen"); look.onclick = () => showRecordings(p); recs.append(look); }
+      tr.append(who, recs, devices, el("td", "num sub", invites), act);
       return tr;
     });
     $("people").replaceChildren(...rows);
@@ -245,6 +284,72 @@
     try { await call("revoke_device", device.id); await load(); }
     catch (e) { $("listMsg").className = "hint error"; $("listMsg").textContent = e.message; }
   }
+
+  // ---------------------------------------------------------- the recordings of one person, to watch
+  const VIDEO_NAMES = [[/^edited\.mp4$/, "Geschnitten"], [/^recording\.mp4$/, "Aufnahme"], [/^screen\.mp4$/, "Bildschirm"],
+                       [/^camera\.mp4$/, "Kamera"], [/^clip-(\d{2})\.mp4$/, "Clip "], [/^topic-(\d{2})\.mp4$/, "Thema "]];
+  function videoLabel(name) {
+    for (const [re, label] of VIDEO_NAMES) { const m = name.match(re); if (m) return label + (m[1] ? Number(m[1]) : ""); }
+    return null;
+  }
+  function length(sec) {
+    const m = Math.round((sec || 0) / 60);
+    return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
+  }
+  let shownPerson = null;
+  function mediaUrl(sid, name) {
+    return `media/${encodeURIComponent(shownPerson.id)}/${encodeURIComponent(sid)}/${encodeURIComponent(name)}?s=${encodeURIComponent(session)}`;
+  }
+  async function showRecordings(person) {
+    shownPerson = person;
+    $("recTitle").textContent = `Aufnahmen von ${person.name}`;
+    $("recs").replaceChildren(); $("recMsg").className = "hint"; $("recMsg").textContent = "Wird geladen …";
+    $("recPanel").style.display = "";
+    $("recPanel").scrollIntoView({block: "start", behavior: "smooth"});
+    try {
+      const r = await call("recordings", person.id);
+      $("recMsg").textContent = r.recordings.length ? "" : "Keine Aufnahmen auf diesem Server.";
+      $("recs").replaceChildren(...r.recordings.map(rec => {
+        const row = el("button", "rec");
+        row.append(el("span", "sub", day(rec.recorded_at)));
+        const what = el("span");
+        what.append(el("div", "title", rec.title), el("div", "sub", [rec.module, rec.term].filter(Boolean).join(" · ")));
+        row.append(what, el("span", "sub", length(rec.duration)));
+        row.onclick = () => togglePlayer(row, rec);
+        return row;
+      }));
+    } catch (e) { if (!["signed out", "not admin"].includes(e.message)) { $("recMsg").className = "hint error"; $("recMsg").textContent = e.message; } }
+  }
+  function togglePlayer(row, rec) {
+    const open = row.nextElementSibling && row.nextElementSibling.classList.contains("player");
+    for (const p of document.querySelectorAll(".player")) p.remove();
+    for (const r of document.querySelectorAll(".rec.open")) r.classList.remove("open");
+    if (open) return;
+    row.classList.add("open");
+    const box = el("div", "player");
+    const rank = n => VIDEO_NAMES.findIndex(([re]) => re.test(n));
+    const videos = rec.media.filter(n => videoLabel(n)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+    if (!videos.length) { box.append(el("div", "sub", "Zu dieser Aufnahme liegt noch kein Video vor.")); row.after(box); return; }
+    const tabs = el("div", "tabs"), video = el("video");
+    video.controls = true; video.preload = "metadata";
+    const play = name => {
+      for (const t of tabs.children) t.classList.toggle("on", t.dataset.name === name);
+      video.replaceChildren();
+      const base = name.replace(/\.mp4$/, ""), subs = /^(recording|screen|camera)$/.test(base) ? "subtitles" : base;
+      for (const vtt of rec.media.filter(n => n.startsWith(subs + ".") && n.endsWith(".vtt"))) {
+        const t = el("track"); t.kind = "subtitles"; t.srclang = vtt.split(".").slice(-2, -1)[0];
+        t.label = t.srclang.toUpperCase(); t.src = mediaUrl(rec.id, vtt); video.append(t);
+      }
+      video.src = mediaUrl(rec.id, name);
+    };
+    for (const name of videos) {
+      const t = el("button", "tab", videoLabel(name)); t.dataset.name = name; t.onclick = () => play(name); tabs.append(t);
+    }
+    box.append(tabs, video);
+    row.after(box);
+    play(videos.find(n => n === "edited.mp4") || videos.find(n => n === "recording.mp4") || videos[0]);
+  }
+  $("recClose").onclick = () => { $("recPanel").style.display = "none"; $("recs").replaceChildren(); shownPerson = null; };
 
   $("add").onclick = add;
   $("name").addEventListener("keydown", e => { if (e.key === "Enter") add(); });

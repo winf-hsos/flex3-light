@@ -11,6 +11,7 @@
     POST   /profile/sync                       {"modules": [...], "preferences": {...}}: merge the device's entries, return all
     POST   /devices/register                   {"key", "device_name"}: invitation key -> device token (no token needed)
     GET    /me                                 the device and lecturer of the token
+    PUT    /devices/log/{app|obs}              the app's own log or OBS's newest, replaced each time
     GET    /library/                           the page "Meine Aufnahmen" (ui.html in its server mode, no token needed)
     GET    /library/icon.png, /favicon.ico     the app's icon for the browser tab and bookmarks (no token needed)
     POST   /library/ticket                     a one-time ticket that opens the page as this lecturer
@@ -21,7 +22,9 @@
     GET    /library/package/{id}/{video}/{file} one file of it, for a browser that unpacks it itself
     POST   /library/whoami                     who the page session belongs to, and whether they see "Verwaltung"
     GET    /library/admin/                     the page "Verwaltung" (admin.html, no token needed)
-    POST   /library/admin/api/{call}           [arguments]: lecturers, codes and devices, for admins only (ADMIN_CALLS)
+    POST   /library/admin/api/{call}           [arguments]: lecturers, codes, devices and recordings, for admins only
+    GET    /library/admin/media/{user}/{id}/{file}  a video of anyone's recording, for admins
+    GET    /library/admin/log/{device}/{app|obs}    a device's log, for admins
 
 Every other request carries "Authorization: Bearer <token>"; the page "Meine Aufnahmen"
 uses a page session instead (my_recordings.py), which media addresses carry as ?s=. The token decides the
@@ -64,7 +67,9 @@ from . import consent, profiles
 from .accounts import Accounts, InvalidKey, connection_code
 from .assemble import join
 from .my_recordings import CALLS, MyRecordings, Sessions
-from .worker import ACTIONS, ROOT, Worker
+from .worker import ACTIONS, ROOT, Worker              # puts the repository root on sys.path
+
+import library  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +80,9 @@ TRACK_KINDS = {"screen": "screen", "camera": "camera"}
 REQUIRED = ("session_id", "status", "recorded_at", "duration_sec", "language", "consent", "consent_source",
             "software_version")
 MAX_PARTS = 10000
+LOG_KINDS = ("app", "obs")             # FLEX3 Light's own log and OBS's newest
+LOG_MAX = 2_000_000
+SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 MAX_ACTIVITY, MAX_PRIVATE = 50000, 5000
 
 
@@ -221,6 +229,40 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
     @app.get("/me")
     def me(who: dict = Depends(identity)):
         return {"device_id": who["device_id"], "user_id": who.get("user_id", ""), "user_name": who.get("user_name", "")}
+
+    # ---------------------------------------------------------- the app's logs (since 2026-12-08)
+    # The app sends its own log and OBS's newest one after a start and after each recording, so a
+    # failure on a lecturer's computer can be read here without asking for files. One file per device
+    # and kind, replaced each time; admins read them on the page "Verwaltung".
+
+    logs = data_dir / "logs"
+
+    def log_file(device_id: str, kind: str) -> Path:
+        if kind not in LOG_KINDS or not SAFE_ID.match(device_id or ""):
+            raise HTTPException(404, "no such log")
+        return logs / device_id / f"{kind}.log"
+
+    @app.put("/devices/log/{kind}")
+    async def put_log(kind: str, request: Request, who: dict = Depends(identity)):
+        target = log_file(who["device_id"], kind)
+        body = await request.body()
+        if len(body) > LOG_MAX:
+            body = body[-LOG_MAX:]                 # the end holds the failure
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_bytes(body)
+        os.replace(tmp, target)
+        return {"stored": len(body)}
+
+    def logs_of(device_id: str) -> dict:
+        found = {}
+        for kind in LOG_KINDS:
+            f = logs / device_id / f"{kind}.log" if SAFE_ID.match(device_id or "") else None
+            if f and f.exists():
+                st = f.stat()
+                found[kind] = {"size": st.st_size,
+                               "at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(st.st_mtime))}
+        return found
 
     @app.put("/sessions/{sid}")
     def open_session(sid: str, device_id: str = Depends(device)):
@@ -555,6 +597,23 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
         page = (Path(__file__).parent / "admin.html").read_text(encoding="utf-8")
         return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
+    @app.get("/library/admin/media/{user_id}/{sid}/{name}")
+    def admin_media(user_id: str, sid: str, name: str, who: dict = Depends(admin)):
+        """A video or subtitle file of anyone's recording; the <video> element sends the session as ?s=."""
+        path = MyRecordings(data_dir, user_id, worker, store, lock)._media(sid, name)
+        if path is None or not path.is_file():
+            raise HTTPException(404, "no such file")
+        return FileResponse(path, media_type=media_types.get(path.suffix, "application/octet-stream"),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/library/admin/log/{device_id}/{kind}")
+    def admin_log(device_id: str, kind: str, who: dict = Depends(admin)):
+        path = log_file(device_id, kind)
+        if not path.is_file():
+            raise HTTPException(404, "no log from this device yet")
+        logger.info("Admin %s read the %s log of device %s", who["user_id"], kind, device_id)
+        return FileResponse(path, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+
     @app.post("/library/admin/api/{call}")
     def admin_call(call: str, request: Request, args: list = Body(default=[]), who: dict = Depends(admin)):
         try:
@@ -562,7 +621,7 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
                 devices, invites, counts = accounts.devices(), accounts.open_invites(), recordings_per_user()
                 people = [{**u, "admin": bool(u["admin"]), "recordings": counts.get(u["id"], 0),
                            "invites": invites.get(u["id"], {"count": 0, "until": ""}),
-                           "devices": [d for d in devices if d["user_id"] == u["id"]]}
+                           "devices": [{**d, "logs": logs_of(d["id"])} for d in devices if d["user_id"] == u["id"]]}
                           for u in accounts.users()]
                 return {"server": name, "url": url or str(request.base_url).rstrip("/"),
                         "me": {"user_id": who["user_id"], "device_id": who.get("device_id", "")}, "people": people}
@@ -577,6 +636,16 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
                 user_id = str(args[0] if args else "")
                 logger.info("Admin %s made a code for %s", who["user_id"], user_id)
                 return code_for(user_id, request)
+            if call == "recordings":
+                person = accounts.find_user(str(args[0] if args else ""))
+                if person is None:
+                    raise ValueError("Diese Person gibt es nicht.")
+                theirs = MyRecordings(data_dir, person["id"], worker, store, lock)
+                items = [{**library.summary(f, worker.runner.queued(f)), "media": library.media(f)}
+                         for f in theirs._scan().values()]
+                logger.info("Admin %s listed the recordings of %s", who["user_id"], person["id"])
+                return {"person": {"id": person["id"], "name": person["name"]},
+                        "recordings": sorted(items, key=lambda r: r["recorded_at"], reverse=True)}
             if call == "revoke_device":
                 device_id = str(args[0] if args else "")
                 if not accounts.revoke(device_id):

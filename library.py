@@ -181,14 +181,18 @@ def summary(folder: Path, queued: bool | None = None) -> dict:
             "stations": stations(folder, queued)}
 
 
+def media(folder: Path) -> list[str]:
+    """The video, subtitle and picture files of a recording, also those publishing moved away."""
+    found = {p.name for p in folder.iterdir() if MEDIA.match(p.name)} if folder.exists() else set()
+    return sorted(found | {n for n in publish.published(folder).get("files", {})     # moved by publishing
+                           if MEDIA.match(n) and publish.locate(folder, n)})
+
+
 def detail(folder: Path, queued: bool | None = None) -> dict:
     """What the detail view needs beyond the summary: the transcript by sentence, and the media."""
     transcript = _read(folder / "transcript.json")
     segments = [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in transcript.get("segments", [])]
-    media = sorted(p.name for p in folder.iterdir() if MEDIA.match(p.name)) if folder.exists() else []
-    media = sorted(set(media) | {n for n in publish.published(folder).get("files", {})     # moved by publishing
-                                 if MEDIA.match(n) and publish.locate(folder, n)})
-    return {**summary(folder, queued), "segments": segments, "media": media,
+    return {**summary(folder, queued), "segments": segments, "media": media(folder),
             "model": transcript.get("model", ""), "terms": transcript.get("terms", []),
             "uncertain": review.uncertain(transcript) if transcript else [],
             "rated": any("confidence" in w for w in transcript.get("words", [])),

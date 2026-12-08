@@ -104,3 +104,52 @@ def test_make_admin_on_the_command_line_and_an_old_database_gains_the_column(tmp
     assert "(Verwaltung)" in capsys.readouterr().out
     admin_cli.main(["--data", str(data), "make-admin", "u1", "--remove"])
     assert not Accounts(data / "accounts.sqlite").is_admin("u1")
+
+
+def test_an_admin_watches_the_recordings_of_others_and_nobody_else_does(tmp_path):
+    from pipeline import files
+    data, _, client, boss, other_page, _, other = setup(tmp_path)
+    sid = "2026-12-08_statistics_0900"
+    folder = data / "sessions" / sid
+    folder.mkdir(parents=True)
+    files.write_json(folder / "session.json", {"session_id": sid, "course_name": "Statistik", "topic": "Regression",
+                                               "instructor_id": other["id"], "recorded_at": "2026-12-08T09:00:00+01:00",
+                                               "duration_sec": 5400, "language": "de", "tracks": []})
+    (folder / "edited.mp4").write_bytes(b"video")
+    (folder / "edited.de.vtt").write_text("WEBVTT\n", encoding="utf-8")
+    (folder / "transcript.json").write_text("{}", encoding="utf-8")
+
+    r = client.post("/library/admin/api/recordings", json=[other["id"]], headers=boss).json()
+    assert r["person"]["name"] == "Erika Muster"
+    assert [(x["id"], x["title"], x["media"]) for x in r["recordings"]] == [(sid, "Regression", ["edited.de.vtt", "edited.mp4"])]
+    session = boss["Authorization"].removeprefix("Bearer ")
+    assert client.get(f"/library/admin/media/{other['id']}/{sid}/edited.mp4?s={session}").content == b"video"
+    assert client.get(f"/library/admin/media/{other['id']}/{sid}/transcript.json?s={session}").status_code == 404
+    assert client.post("/library/admin/api/recordings", json=["nobody"], headers=boss).status_code == 422
+
+    theirs = other_page["Authorization"].removeprefix("Bearer ")
+    assert client.post("/library/admin/api/recordings", json=[other["id"]], headers=other_page).status_code == 403
+    assert client.get(f"/library/admin/media/{other['id']}/{sid}/edited.mp4?s={theirs}").status_code == 403
+    assert client.get(f"/library/admin/media/{other['id']}/{sid}/edited.mp4").status_code == 401
+
+
+def test_devices_send_their_logs_and_admins_read_them(tmp_path):
+    from flex3_light_server import app as server_app
+    data, accounts, client, boss, other_page, _, other = setup(tmp_path)
+    token = accounts.register(accounts.invite(other["id"]), "SECOND")[0]
+    dev = accounts.identity(token)["device_id"]
+    auth = {"Authorization": f"Bearer {token}"}
+    assert client.put("/devices/log/app", content=b"started\nboom", headers=auth).json() == {"stored": 12}
+    assert client.put("/devices/log/obs", content=b"x" * (server_app.LOG_MAX + 5), headers=auth).json()["stored"] == server_app.LOG_MAX
+    assert client.put("/devices/log/other", content=b"x", headers=auth).status_code == 404
+    assert client.put("/devices/log/app", content=b"x").status_code == 401
+
+    people = client.post("/library/admin/api/overview", headers=boss).json()["people"]
+    device = next(d for p in people for d in p["devices"] if d["id"] == dev)
+    assert sorted(device["logs"]) == ["app", "obs"] and device["logs"]["app"]["size"] == 12
+    session = boss["Authorization"].removeprefix("Bearer ")
+    assert client.get(f"/library/admin/log/{dev}/app?s={session}").text == "started\nboom"
+    assert client.get(f"/library/admin/log/{dev}/app", headers=other_page).status_code == 403
+    assert client.get(f"/library/admin/log/../app?s={session}").status_code == 404
+    first_device = accounts.devices(other["id"])[0]["id"]
+    assert client.get(f"/library/admin/log/{first_device}/app?s={session}").status_code == 404

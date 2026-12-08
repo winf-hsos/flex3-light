@@ -35,7 +35,10 @@ Every request except registration carries `Authorization: Bearer <token>`. The t
 | `GET /library/package/{id}` | the zip file of a published recording, a folder for each video |
 | `POST /library/whoami` | the page session's lecturer and whether they see "Verwaltung" |
 | `GET /library/admin/` | the page "Verwaltung" (`admin.html`), no token needed |
-| `POST /library/admin/api/{call}` | `overview`, `add_person` (name), `new_code` (user id), `revoke_device` (device id); for admins only, with the page session |
+| `POST /library/admin/api/{call}` | `overview`, `add_person` (name), `new_code` (user id), `revoke_device` (device id), `recordings` (user id); for admins only, with the page session |
+| `GET /library/admin/media/{user}/{id}/{file}` | a video or subtitle file of anyone's recording, for admins (`?s=` page session) |
+| `GET /library/admin/log/{device}/{app\|obs}` | the log a device sent last, for admins |
+| `PUT /devices/log/{app\|obs}` | the app's own log or OBS's newest two runs, sent by the app (`app_logs.py`); replaced each time, at most 2 MB |
 
 ### Lecturers, keys and devices
 
@@ -47,7 +50,7 @@ python -m flex3_light_server.admin --data /srv/flex3-light --url https://flex3.e
 
 `users` and `devices` list what exists, `revoke <device_id>` blocks a device.
 
-The same can be done in the browser on the page **Verwaltung** (since 2026-12-08), for lecturers with the admin right. It is given once on the command line, `make-admin "Jane Doe"` (`--remove` takes it back). An admin opens "Meine Aufnahmen" from the app as usual and finds "Verwaltung" in its menu; the page uses the same page session, so it needs no password of its own, and the server looks the right up on every request. It lists the lecturers with their recordings, devices (last contact, revoked) and open codes, creates a person with a connection code, makes a new code for someone, and blocks a device. A code is shown once. Its address is `url` from `config.json` (`FLEX3_LIGHT_SERVER_URL`), otherwise the address the page was reached at. The lecturer's id is also the key of their profile, so the profile is the user register of the FLEX3 IT concept (decision of 2026-11-06).
+The same can be done in the browser on the page **Verwaltung** (since 2026-12-08), for lecturers with the admin right. It is given once on the command line, `make-admin "Jane Doe"` (`--remove` takes it back). An admin opens "Meine Aufnahmen" from the app as usual and finds "Verwaltung" in its menu; the page uses the same page session, so it needs no password of its own, and the server looks the right up on every request. It lists the lecturers with their recordings, devices (last contact, revoked) and open codes, creates a person with a connection code, makes a new code for someone, and blocks a device. Under "Ansehen" an admin watches anyone's recordings (all videos with their subtitles, read only: cut, publishing and deleting stay with the lecturer), and next to each device are the logs its app sent after its last start and recording, FLEX3 Light's own and OBS's, kept in `logs/<device>/` of the data folder. Opening someone's recordings or a device's log is logged with the ids. A code is shown once. Its address is `url` from `config.json` (`FLEX3_LIGHT_SERVER_URL`), otherwise the address the page was reached at. The lecturer's id is also the key of their profile, so the profile is the user register of the FLEX3 IT concept (decision of 2026-11-06).
 
 ### Profiles
 
