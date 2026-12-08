@@ -60,6 +60,19 @@ def test_a_code_fills_the_connection_its_address_belongs_to(app):
     assert "token" not in str(info)
 
 
+def test_a_new_code_replaces_the_connection_of_its_kind_without_disconnecting(app):
+    c = app.core
+    c.connect_server(f"FLX3-a@{TEST}")
+    c.connect_server(f"FLX3-b@{MAIN}")
+    other = "https://flex3.example.org"
+    assert c.connect_server(f"FLX3-c@{other}") == ""
+    assert app.vault.store == {"server-test": "token-FLX3-a", "server": "token-FLX3-c"}
+    assert c.settings["server_url"] == other and c.delivery.client.url == other
+    assert [s["url"] for s in c.server_info()["servers"]] == [other, TEST]
+    c.use_server("test")                    # from the test server as well
+    assert c.connect_server(f"FLX3-d@{MAIN}") == "" and c.settings["server_url"] == MAIN
+
+
 def test_switching_keeps_both_and_starts_the_test_server(app):
     c = app.core
     c.connect_server(f"FLX3-a@{TEST}")

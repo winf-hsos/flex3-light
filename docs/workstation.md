@@ -11,7 +11,7 @@ The app keeps two connections side by side, each with its own address, device an
 | Server | the workstation, e.g. `http://<workstation>:8765` | `FLEX3 Light/server` |
 | Testserver (lokal) | `http://127.0.0.1:8765` | `FLEX3 Light/server-test` |
 
-Which one a connection code fills follows from its address: `127.0.0.1` or `localhost` is the test server, anything else the server. Under Einstellungen, Server, "Weiteren Server verbinden" takes the second code, and "Verbindung" switches between them. The app starts the local test server only while that connection is in use, as before (`local_server.py`). Switching waits while a recording is only partly uploaded, so that its parts never end up on two servers; a recording that has not started uploading goes to whichever server is chosen when it does. "Trennen" forgets only the connection in use.
+Which one a connection code fills follows from its address: `127.0.0.1` or `localhost` is the test server, anything else the server. Under Einstellungen, Server, "Mit neuem Code verbinden" takes another code at any time, without "Trennen" first: a code for the slot already filled replaces that connection, for instance a new server in place of the workstation. "Verbindung" switches between the two. The app starts the local test server only while that connection is in use, as before (`local_server.py`). Switching waits while a recording is only partly uploaded, so that its parts never end up on two servers; a recording that has not started uploading goes to whichever server is chosen when it does. "Trennen" forgets only the connection in use.
 
 An app from before this change had one connection; on its first start the new app files it under the connection its address belongs to, so a laptop connected to `127.0.0.1` keeps working as the test server.
 
@@ -85,7 +85,7 @@ The data of the test server lies in `%LOCALAPPDATA%\flex3-light-devserver` on th
    C:\flex3-light\venv\Scripts\python.exe -m flex3_light_server.admin --data D:\flex3-light\data --url http://<workstation>:8765 invite <user id>
    ```
 
-6. In the app, Einstellungen, Server, "Weiteren Server verbinden", paste the code. The app uses the server from then on and keeps the test server to switch back to.
+6. In the app, Einstellungen, Server, "Mit neuem Code verbinden", paste the code. The app uses the server from then on and keeps the test server to switch back to.
 
 The laptop keeps its copy; recordings made later on one server are not on the other.
 

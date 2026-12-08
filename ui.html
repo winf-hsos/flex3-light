@@ -869,7 +869,7 @@
             <div class="section-note" id="serverNote"></div>
             <div class="setting-row" id="serverPick"><span>Verbindung</span><select id="serverChoice" onchange="useServer(this.value)"></select></div>
             <div class="key-edit" id="serverConnect"><div class="field"><input type="text" id="serverCode" autocomplete="off" spellcheck="false" placeholder="FLX3-…@https://…"></div><button class="btn primary" id="serverButton" onclick="connectServer()">Verbinden</button></div>
-            <div class="key-actions"><button class="link" id="serverAdd" onclick="showServerCode()">Weiteren Server verbinden</button><button class="link danger" id="serverDisconnect" onclick="disconnectServer()">Trennen</button><span class="hint" id="serverMsg"></span></div>
+            <div class="key-actions"><button class="link" id="serverAdd" onclick="showServerCode()">Mit neuem Code verbinden</button><button class="link danger" id="serverDisconnect" onclick="disconnectServer()">Trennen</button><span class="hint" id="serverMsg"></span></div>
           </div>
           <div class="panel section server-only">
             <div class="panel-head"><h2>Aussehen der Videos</h2><span class="hint" id="styleMsg"></span></div>
@@ -3169,11 +3169,14 @@
     choice.value = on ? sv.active : "";
     $("serverPick").style.display = stored.length > 1 || (stored.length && !on) ? "" : "none";
     $("serverConnect").style.display = on && stored.length ? "none" : "";
-    $("serverAdd").style.display = on && stored.length < 2 ? "" : "none";
+    $("serverAdd").style.display = on ? "" : "none";       // a new code needs no Trennen first
     $("serverDisconnect").style.display = on ? "" : "none";
   }
   function showServerCode() {
     $("serverConnect").style.display = ""; $("serverAdd").style.display = "none"; $("serverCode").focus();
+    // a code fills the slot its address belongs to, so it may take the place of a connection there
+    serverMessage("Ein Code für einen Server ersetzt die bisherige Server-Verbindung, ein Code für diesen Rechner den Testserver. "
+                  + "Aufnahmen auf dem bisherigen Server bleiben dort.");
   }
   // while the connection changes the whole window waits, until the new server answers and its profile
   // is here; the page "Meine Aufnahmen" of the last server goes at once, so it is never seen again
