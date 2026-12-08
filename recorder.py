@@ -61,10 +61,16 @@ class Api:
         self._resize_from = self._full_size
         self._normal_rect = None                  # where the window was before it filled the screen
         self._mode = "full"
+        self.ready, self.start_error = False, ""     # set when Core.connect() is done or failed
         self.last_status = time.time()
         self._updater = updates.Updater(core.settings, core.save, self._may_update, self._quit_for_update,
                                        lambda: core.options.get("update_check", True))
         self._updater.start_check()
+
+    def starting(self):
+        """While Core.connect() runs: {"busy", "step", "error"}; the window shows the step and waits."""
+        self.last_status = time.time()            # the window is alive, only the core is not ready yet
+        return {"busy": not self.ready and not self.start_error, "step": self._core.start_step, "error": self.start_error}
 
     def data(self):
         return self._core.data()
@@ -379,12 +385,7 @@ def main(test_func=None) -> None:
     # Own taskbar identity, so a pinned Start menu entry with the same ID and the
     # running window share one taskbar button.
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
-    try:
-        core = Core()
-    except Exception as e:
-        logging.getLogger("flex3-light").error("OBS could not be prepared", exc_info=True)
-        ctypes.windll.user32.MessageBoxW(None, f"OBS ließ sich nicht vorbereiten:\n{e}", TITLE, 0x10)
-        sys.exit(1)
+    core = Core()                             # settings and profile only; OBS follows with the window open
     api = Api(core)
     threading.Thread(target=watch_for_hangs, args=(api,), daemon=True, name="hang-watch").start()
     window = webview.create_window(TITLE, url=str(HERE / "ui.html"), js_api=api,
@@ -397,10 +398,32 @@ def main(test_func=None) -> None:
     # instead of leaving OBS recording with nobody to stop it.
     window.events.closing += lambda: core.finish(save=True)
     window.events.shown += lambda: set_window_icon(HERE / "assets" / "icon.ico")
-    if test_func:
-        webview.start(test_func, window)
-    else:
-        webview.start()
+
+    def connect() -> None:
+        """Start OBS and the rest (Core.connect) while the window loads and then shows what happens.
+
+        In its own thread from the start: loading .NET and WebView2 for the window took more than 20 s
+        on the first external test laptop, and OBS can start in that time instead of after it."""
+        try:
+            core.connect()
+        except Exception as e:
+            logging.getLogger("flex3-light").error("OBS could not be prepared", exc_info=True)
+            api.start_error = f"OBS ließ sich nicht vorbereiten: {e}"
+            ctypes.windll.user32.MessageBoxW(None, f"OBS ließ sich nicht vorbereiten:\n{e}", TITLE, 0x10)
+            os._exit(1)
+        api.ready = True
+
+    connecting = threading.Thread(target=connect, daemon=True, name="connect")
+    connecting.start()
+
+    def started(window) -> None:
+        if test_func:
+            connecting.join()
+            test_func(window)
+
+    # A fixed WebView2 folder instead of the private mode: that made a fresh folder at every start and
+    # deleted it on closing, which hung and failed on the test laptop ("Failed to delete user data folder").
+    webview.start(started, window, private_mode=False, storage_path=str(APP_DIR / "webview"))
 
 
 if __name__ == "__main__":

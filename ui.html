@@ -165,6 +165,11 @@
   .switching { position: fixed; inset: 0; z-index: 60; display: none; place-items: center; padding: 24px;
     background: rgba(27, 39, 51, .45); animation: fade .15s ease-out; cursor: progress; }
   .switching.open { display: grid; }
+  /* while the app starts OBS (Core.connect) the window is already there and says what it waits for */
+  .switching.starting { background: var(--paper); animation: none; }
+  .spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--blue);
+    animation: turn .9s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
   .switch-card { width: min(380px, 100%); background: var(--surface); border-radius: 16px; padding: 26px 24px 22px;
     box-shadow: 0 18px 50px rgba(20, 40, 60, .25); display: grid; gap: 8px; justify-items: center; text-align: center;
     animation: rise .15s ease-out; }
@@ -926,6 +931,14 @@
   <button class="pill-btn save ask" onclick="api().finish(true)">Speichern</button>
   <button class="pill-btn ask" onclick="api().resume()"><svg class="i"><use href="#i-play"/></svg>Weiter</button>
   <button class="pill-btn discard ask" id="discardButton" onclick="discard()">Verwerfen</button>
+</div>
+
+<div class="switching starting open pywebview-drag-region" id="starting" role="status" aria-live="polite">
+  <div class="switch-card">
+    <div class="spin" aria-hidden="true"></div>
+    <h2>FLEX3 Light startet</h2>
+    <p id="startText">Wird vorbereitet …</p>
+  </div>
 </div>
 
 <div class="switching" id="switching" role="alertdialog" aria-modal="true" aria-busy="true" aria-labelledby="switchTitle" aria-describedby="switchText">
@@ -3451,8 +3464,21 @@
     if (window.top !== window) window.parent.postMessage({flex3: "signin"}, "*");
   }
 
-  if (SERVER) window.addEventListener("DOMContentLoaded", startServerPage);
+  // the app's window opens before OBS is ready (since 2026-12-08); it waits here and says for what
+  async function started() {
+    for (;;) {
+      const s = await api().starting();
+      if (s.error) { $("startText").textContent = s.error; return false; }
+      if (!s.busy) break;
+      $("startText").textContent = s.step;
+      await new Promise(r => setTimeout(r, 250));
+    }
+    $("starting").remove();
+    return true;
+  }
+  if (SERVER) { $("starting").remove(); window.addEventListener("DOMContentLoaded", startServerPage); }
   else window.addEventListener("pywebviewready", async () => {
+    if (!await started()) return;
     await load(); showPage("record"); tick();
     window.addEventListener("focus", () => api().refresh_profile());
   });

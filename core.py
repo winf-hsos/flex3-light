@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import math
 import os
 import queue
@@ -249,13 +250,32 @@ class Core:
         self.delivery.log_source = app_logs.collect
         self.about = {"url": "", "name": "", "version": "", "at": 0.0}   # what the server in use says of itself
         self._asking_about = False
+        self.start_step = "Wird vorbereitet …"     # what connect() does now, for the window while it starts
+
+    def connect(self) -> None:
+        """Start OBS, take over what an earlier run left and set up the scene and the devices.
+
+        Since 2026-12-08 this runs after the window is open, which shows start_step meanwhile: on a
+        laptop the first start of OBS takes many seconds, and with the window waiting for it the app
+        looked as if it hung (first external test). The time of each step goes to the log.
+        """
+        took, t = {}, time.time()
+
+        def step(text: str, name: str | None = None) -> None:
+            nonlocal t
+            if name:
+                took[name] = round(time.time() - t, 1)
+            t, self.start_step = time.time(), text
+
         # Since phase 5 (2026-11-09) the app only records: transcription, cut, rendering and the rest
         # run on the server, and a local server is started here if the connection points to one.
         local_server.ensure(self.settings.get("server_url", ""))
         threading.Thread(target=self._tidy, daemon=True, name="tidy").start()
 
+        step("OBS wird gestartet …", "local server")
         remote.start(profile=scene.NAME, collection=scene.NAME)
         self.o = remote.Obs().__enter__()
+        step("Die letzte Aufnahme wird übernommen …", "obs")
         # If the app ended during a recording without stopping it, OBS still records into that
         # session's raw folder: take it over instead of leaving it running with nobody to stop it.
         still_recording = None
@@ -271,9 +291,11 @@ class Core:
         if self.session is not None:
             self.screen_size = tuple(self.session.data["screen_size"])
             self.tracker = activity.Tracker(self.session.add_activity)
+        step("Die Szene in OBS wird eingerichtet …", "delivery")
         with self.lock:
             if self.session is None:               # OBS cannot switch profiles while it records
                 scene.ensure_profile_and_scene(self.o, self.raw_dir)
+            step("Kamera, Mikrofon und Bildschirme werden gesucht …", "scene")
             self.devices = self._read_devices(self.o)
         self.choice, self.wanted = {}, {}
         for kind, items in self.devices.items():
@@ -291,6 +313,9 @@ class Core:
         self.meter = LevelMeter()
         self.meter.start()
         threading.Thread(target=self._loop, daemon=True).start()
+        step("", "devices")
+        logging.getLogger("flex3-light").warning("ready after %.1f s: %s", sum(took.values()),
+                                                 ", ".join(f"{k} {v} s" for k, v in took.items()))
 
     # ---------------------------------------------------------- selection
 

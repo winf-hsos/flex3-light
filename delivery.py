@@ -418,9 +418,9 @@ class Delivery:
                 return False                       # OBS is still writing it
             if s.alttab_open or s.private_open:
                 return False                       # its freeze span is not known yet
-            start = sum(x["duration"] for x in segs)
+            start, length = sum(x["duration"] for x in segs), split.duration(f)
             with s.lock:
-                segs.append({"raw": f.name, "start": start, "duration": split.duration(f), "processed": False,
+                segs.append({"raw": f.name, "start": start, "duration": length, "processed": False,
                              "sha256": {}, "uploaded": []})
                 s.save()
             pending = len(segs) - 1
@@ -433,9 +433,12 @@ class Delivery:
                               s.part(pending, "camera") if "camera" in tracks else None,
                               freeze=spans, screen_size=tuple(s.data["screen_size"]),
                               mix_out=s.part(pending, "mix") if "mix" in tracks else None,
-                              low_priority=s.data["state"] == "recording")
+                              low_priority=True)     # below the window and OBS, also after the stop
+        # Hashed before taking the lock: the window's status waits for it, and on a slow disk hashing
+        # three tracks of a minute took seconds, in which the window hung (first external test, 2026-12-08).
+        digests = {t: sha256(s.part(pending, t)) for t in tracks}
         with s.lock:
-            seg["sha256"] = {t: sha256(s.part(pending, t)) for t in tracks}
+            seg["sha256"] = digests
             seg["processed"] = True
             s.save()
         self.wake.set()                            # the uploader has something new
