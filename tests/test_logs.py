@@ -55,12 +55,13 @@ def test_logs_go_once_after_a_start_and_again_after_a_recording(tmp_path):
     assert len(c.sent) == 4
 
 
-def test_a_server_without_the_endpoint_is_not_asked_again(tmp_path):
-    d = delivery.Delivery(tmp_path / "raw", Client(fail=404))
-    d.log_source = lambda: [("app", b"a")]
-    d._upload()
-    assert d.logs_due is False and d.reachable is True
-    down = delivery.Delivery(tmp_path / "raw2", Client(fail=503))
-    down.log_source = lambda: [("app", b"a")]
-    down._upload()
-    assert down.logs_due is True and down.reachable is False
+def test_a_failed_log_never_marks_the_server_unreachable(tmp_path):
+    """A server from before 2026-12-08 answers 404 and drops the connection while the log is still sent."""
+    for failure in (ServerError(404, "Not Found"), ServerError(503, "busy"),
+                    ConnectionAbortedError(10053, "connection aborted")):
+        c = Client()
+        c.put_log = lambda kind, content, failure=failure: (_ for _ in ()).throw(failure)
+        d = delivery.Delivery(tmp_path / type(failure).__name__, c)
+        d.log_source = lambda: [("app", b"a")]
+        d._upload()
+        assert d.logs_due is False and d.reachable is True, failure

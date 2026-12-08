@@ -542,21 +542,18 @@ class Delivery:
                 self._offline(e)
                 return False
         if self.logs_due and self.log_source is not None:
+            # Only a try: a failure never marks the server unreachable and is not repeated until the next
+            # start or recording. A server from before 2026-12-08 answers 404 before it has read the log and
+            # drops the connection, which looked like a network error and kept the window on "Server nicht
+            # erreichbar" (2026-12-08).
+            self.logs_due = False
             try:
                 for kind, content in self.log_source():
                     self.client.put_log(kind, content)
-                self.logs_due = False
                 self._online()
                 return True
-            except ServerError as e:
-                if e.status in (404, 405):         # a server from before 2026-12-08 takes no logs
-                    self.logs_due = False
-                else:
-                    self._offline(e)
-                    return False
-            except OSError as e:
-                self._offline(e)
-                return False
+            except (OSError, ServerError) as e:
+                self.last_exception = f"logs: {e!r}"
         if self.reachable is not True or time.time() - self.last_contact > 60:
             try:                                   # nothing to send: still keep the status in the window right
                 self.client.health()
