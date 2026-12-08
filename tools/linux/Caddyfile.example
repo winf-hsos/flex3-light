@@ -7,7 +7,7 @@
 # Certificates by ACME with an EAB key, as the university's computing centre offers them (HARICA):
 # no port has to be open for the certificate. The values come from the environment, in caddy.sh's
 # setup from /etc/caddy/acme.env through a systemd drop-in, so the key stays out of this file.
-# Without this block Caddy fetches a certificate from Let's Encrypt, which needs port 80 from outside.
+# Without this block Caddy fetches a certificate from Let's Encrypt, proved over 443 (or 80 if open).
 {
 	acme_ca {$ACME_CA}
 	acme_eab {

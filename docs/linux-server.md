@@ -58,11 +58,15 @@ sudo nano /etc/caddy/acme.env          # the ACME address, key ID and HMAC key f
 sudo bash /opt/flex3-light/code/tools/linux/caddy.sh --name flex3.example.org
 ```
 
-The first run leaves `/etc/caddy/acme.env` (root only) with empty values and Caddy stopped; the access is typed into the file by hand, so it never stands in a command line, a log or the repository. The second run checks the configuration and starts Caddy, which fetches the certificate at once (`journalctl -u caddy -f`) and renews it by itself. `--letsencrypt` takes Let's Encrypt instead, which needs port 80 from outside. When the server is reached under its name with https, the address in `config.json` and in the connection codes is `https://<name>`: `setup.sh --url https://<name>` once more.
+The first run leaves `/etc/caddy/acme.env` (root only) with empty values and Caddy stopped; the access is typed into the file by hand, so it never stands in a command line, a log or the repository. The second run checks the configuration and starts Caddy, which fetches the certificate at once (`journalctl -u caddy -f`) and renews it by itself. `--letsencrypt` takes Let's Encrypt instead, which Caddy proves on 443 itself if port 80 is closed.
+
+Two firewalls stand between the users and Caddy. The script opens 443 in the server's own one if ufw is active (an Ubuntu installed by the computing centre usually comes with ufw letting in SSH only); port 80 stays closed, since FLEX3 Light only uses https. The network's firewall in front of the server is opened by its operator, at the university with a port release ticket. Which of the two still blocks shows in the server's log: a connection attempt that reaches the server and is dropped there stands in `/var/log/ufw.log` as `[UFW BLOCK] … DPT=443`, readable for members of the `adm` group without sudo; an attempt that never appears there was stopped in front of the server.
+
+When the server is reached under its name with https, the address in `config.json` and in the connection codes is `https://<name>`: `setup.sh --url https://<name>` once more.
 
 ### Testing over the VPN before any port is open
 
-The computing centre's firewall may let only SSH through, even from the VPN. The server can be tested anyway through an SSH tunnel from the laptop:
+Until 443 is open in both firewalls, only SSH may get through, even from the VPN. The server can be tested anyway through an SSH tunnel from the laptop:
 
 ```bash
 ssh -N -L 127.0.0.2:8765:127.0.0.1:8765 <user>@<server>

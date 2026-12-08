@@ -2,7 +2,11 @@
 # Sets up Caddy in front of the FLEX3 Light server (Ubuntu): TLS on 443, the server itself on
 # 127.0.0.1:8765 as setup.sh leaves it. The certificate comes by ACME from the CA the university's
 # computing centre gives access to (HARICA, with an EAB key per name), or with --letsencrypt from
-# Let's Encrypt, which needs port 80 reachable from outside.
+# Let's Encrypt, which Caddy proves on 443 itself (TLS-ALPN) when port 80 is closed.
+#
+# Only 443 is opened in an active ufw. Port 80 would merely forward typed http:// addresses, which
+# FLEX3 Light never uses, so it stays closed. The network's own firewall in front of the server is
+# a separate matter for its operator (at the university: a port release ticket with the ITSC).
 #
 # The ACME access never goes into a command line or the repository: the script writes the key file
 # /etc/caddy/acme.env (root only) with empty values, and the values are typed into it by hand. Caddy
@@ -20,7 +24,7 @@ ENV_FILE="/etc/caddy/acme.env"
 CADDYFILE="/etc/caddy/Caddyfile"
 DROPIN="/etc/systemd/system/caddy.service.d/acme.conf"
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --name) NAME="$2"; shift 2 ;;
@@ -59,7 +63,7 @@ step "Caddyfile"
 new="$(mktemp)"
 if [ "$LETSENCRYPT" -eq 1 ]; then
     cat > "$new" <<EOF
-# Written by tools/linux/caddy.sh of FLEX3 Light. Certificates from Let's Encrypt (port 80 from outside).
+# Written by tools/linux/caddy.sh of FLEX3 Light. Certificates from Let's Encrypt (proved on 443 if 80 is closed).
 
 $NAME {
 	reverse_proxy 127.0.0.1:$PORT
@@ -116,6 +120,15 @@ EOF
         grep -Eq "^$key=[^[:space:]]+" "$ENV_FILE" || { warn "$key is still empty in $ENV_FILE"; ready=0; }
     done
 fi
+
+step "Firewall"
+if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+    ufw allow 443/tcp >/dev/null
+    note "ufw: TCP 443 open (IPv4 and IPv6); 80 stays closed"
+else
+    note "no active ufw; 443 is open as far as this machine is concerned"
+fi
+note "a firewall in front of the server (the network's) must let 443 through as well"
 
 step "Start"
 if [ "$ready" -eq 0 ]; then
