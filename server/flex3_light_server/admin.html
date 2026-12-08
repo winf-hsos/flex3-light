@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verwaltung · FLEX3</title>
+<link rel="icon" type="image/png" href="../icon.png">
+<!-- The page "Verwaltung" of the FLEX3 Light server (since 2026-12-08): lecturers, their connection
+     codes and devices, for lecturers marked as admin. It is opened from "Meine Aufnahmen" in the same
+     tab and uses that page's session (sessionStorage "flex3-page"), so it has no sign-in of its own.
+     Colours and type follow ui.html. -->
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f6f8fa; --surface: #ffffff; --ink: #1b2733; --slate: #5e6b78; --mist: #8e9aa6;
+    --line: #dce3ea; --line-strong: #c8d1da; --hover: #eef2f6;
+    --blue: #009ee3; --deep: #006e9f; --sky: #e3f4fc;
+    --red: #e0362c; --amber-soft: #fff5d6; --green: #2e9e5b; --green-soft: #e4f4ea;
+    --shadow: 0 1px 2px rgba(20, 40, 60, .06);
+    --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 13.5px/1.45 var(--text); }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 24px 60px; }
+  header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 18px; }
+  header h1 { margin: 0; font: 600 22px var(--display); letter-spacing: -.2px; flex: 1; }
+  header .where { color: var(--slate); font-size: 12.5px; }
+  a { color: var(--blue); font-weight: 600; text-decoration: none; }
+  a:hover { color: var(--deep); }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+    padding: 18px 20px; margin-bottom: 16px; }
+  .panel h2 { margin: 0 0 4px; font: 600 15px var(--display); }
+  .note { color: var(--slate); font-size: 12.5px; margin: 0 0 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input[type=text] { font: inherit; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px;
+    min-width: 280px; background: var(--surface); color: var(--ink); }
+  input[type=text]:focus { outline: none; border-color: var(--blue); }
+  .btn { display: inline-flex; align-items: center; height: 32px; padding: 0 13px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--surface); font: 500 12.5px var(--text); color: var(--ink); white-space: nowrap; }
+  .btn:hover { border-color: var(--blue); background: var(--sky); color: var(--deep); }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: var(--deep); border-color: var(--deep); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .link { background: none; border: 0; padding: 0; cursor: pointer; color: var(--blue); font: 600 12px var(--text); }
+  .link.danger { color: var(--red); }
+  .hint { min-height: 17px; font-size: 12.5px; color: var(--slate); margin-top: 8px; }
+  .hint.error { color: #c62828; }
+  .code { margin-top: 14px; padding: 14px 16px; border-radius: 10px; background: var(--sky); border: 1px solid #b9e3f6; }
+  .code b { display: block; margin-bottom: 6px; }
+  .code .value { font: 600 14px Consolas, "Cascadia Mono", monospace; word-break: break-all; user-select: all;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; flex: 1; min-width: 260px; }
+  .code .note { margin: 8px 0 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 600; font-size: 12px; color: var(--slate); padding: 0 10px 8px 0; border-bottom: 1px solid var(--line); }
+  td { padding: 11px 10px 11px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.num { width: 90px; }
+  td.act { width: 110px; text-align: right; padding-right: 0; }
+  .who { font-weight: 600; }
+  .badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: 600;
+    background: var(--sky); color: var(--deep); vertical-align: 1px; }
+  .sub { color: var(--slate); font-size: 12px; }
+  .device { display: flex; gap: 8px; align-items: baseline; }
+  .device + .device { margin-top: 4px; }
+  .device .gone { color: var(--mist); text-decoration: line-through; }
+  .empty { color: var(--slate); padding: 30px 0; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Verwaltung</h1>
+    <span class="where" id="where"></span>
+    <a href="../">Meine Aufnahmen</a>
+  </header>
+
+  <div id="closed" class="panel" style="display:none"></div>
+
+  <div id="open" style="display:none">
+    <section class="panel">
+      <h2>Neue Person</h2>
+      <p class="note">Legt eine Lehrperson an und erzeugt ihren Verbindungscode. Den Code gibst du ihr weiter; sie fügt ihn in
+        FLEX3 Light unter Einstellungen, Server ein.</p>
+      <div class="row">
+        <input type="text" id="name" placeholder="Vor- und Nachname" autocomplete="off" spellcheck="false">
+        <button class="btn primary" id="add">Anlegen und Code erzeugen</button>
+      </div>
+      <div class="hint" id="addMsg"></div>
+      <div id="code"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Lehrende</h2>
+      <p class="note">Ein Code gilt einmal und 14 Tage lang, für ein Gerät. Ein gesperrtes Gerät kann nichts mehr senden; die Person
+        verbindet es mit einem neuen Code wieder.</p>
+      <table>
+        <thead><tr><th>Person</th><th>Aufnahmen</th><th>Geräte</th><th>Offene Codes</th><th></th></tr></thead>
+        <tbody id="people"></tbody>
+      </table>
+      <div class="empty" id="nobody" style="display:none">Noch niemand angelegt.</div>
+      <div class="hint" id="listMsg"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+  const $ = id => document.getElementById(id);
+  let session = "", me = {};
+  try { session = sessionStorage.getItem("flex3-page") || ""; } catch (e) { }
+
+  async function call(name, ...args) {
+    const r = await fetch("api/" + name, {method: "POST", body: JSON.stringify(args),
+                          headers: {"Content-Type": "application/json", "Authorization": "Bearer " + session}});
+    if (r.status === 401) { closed("Die Anmeldung ist abgelaufen. Öffne „Meine Aufnahmen“ noch einmal aus FLEX3 Light und von dort die Verwaltung."); throw new Error("signed out"); }
+    if (r.status === 403) { closed("Die Verwaltung ist nur für Admins. Wer den Server betreibt, kann dir das Recht geben."); throw new Error("not admin"); }
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    return r.json();
+  }
+  function closed(text) {
+    $("open").style.display = "none";
+    $("closed").textContent = text; $("closed").style.display = "";
+  }
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function when(stamp) {
+    const d = new Date(stamp);
+    return d.toLocaleDateString("de-DE", {day: "2-digit", month: "2-digit", year: "numeric"}) + ", "
+      + d.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+  }
+  function day(stamp) { return stamp ? new Date(stamp).toLocaleDateString("de-DE", {day: "2-digit", month: "2-digit", year: "numeric"}) : ""; }
+
+  // the code is shown once, in the panel at the top, with the person it belongs to
+  function showCode(person, answer) {
+    const box = el("div", "code");
+    box.append(el("b", "", `Verbindungscode für ${person}`));
+    const row = el("div", "row"), value = el("div", "value", answer.code), copy = el("button", "btn", "Kopieren");
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(answer.code); copy.textContent = "Kopiert"; }
+      catch (e) { copy.textContent = "Bitte markieren und kopieren"; }
+    };
+    row.append(value, copy);
+    box.append(row, el("p", "note", `Gilt einmal, bis ${day(answer.until)}. Der Code erscheint nur jetzt; geht er verloren, `
+      + "erzeugst du unten einen neuen. In FLEX3 Light: Einstellungen, Server, Code einfügen, Verbinden."));
+    $("code").replaceChildren(box);
+    box.scrollIntoView({block: "nearest", behavior: "smooth"});
+  }
+
+  async function load() {
+    const o = await call("overview");
+    me = o.me;
+    $("where").textContent = `${o.server} · ${o.url.replace(/^https?:\/\//, "")}`;
+    const rows = o.people.map(p => {
+      const tr = el("tr");
+      const who = el("td");
+      who.append(el("span", "who", p.name));
+      if (p.admin) who.append(el("span", "badge", "Admin"));
+      who.append(el("div", "sub", `seit ${day(p.created)}`));
+      const devices = el("td");
+      if (!p.devices.length) devices.append(el("span", "sub", "keins"));
+      for (const d of p.devices) {
+        const line = el("div", "device");
+        line.append(el("span", d.revoked ? "gone" : "", d.name));
+        if (d.revoked) line.append(el("span", "sub", `gesperrt ${day(d.revoked)}`));
+        else {
+          line.append(el("span", "sub", d.last_seen ? `zuletzt ${when(d.last_seen)}` : "noch kein Kontakt"));
+          const lock = el("button", "link danger", "Sperren");
+          lock.onclick = () => revoke(p, d);
+          line.append(lock);
+        }
+        devices.append(line);
+      }
+      const invites = p.invites.count ? `${p.invites.count}, bis ${day(p.invites.until)}` : "–";
+      const act = el("td", "act"), again = el("button", "btn", "Neuer Code");
+      again.onclick = () => newCode(p, again);
+      act.append(again);
+      tr.append(who, el("td", "num", String(p.recordings)), devices, el("td", "num sub", invites), act);
+      return tr;
+    });
+    $("people").replaceChildren(...rows);
+    $("nobody").style.display = rows.length ? "none" : "";
+    $("closed").style.display = "none"; $("open").style.display = "";
+  }
+
+  async function add() {
+    const name = $("name").value.trim(), msg = $("addMsg");
+    if (!name) { msg.className = "hint error"; msg.textContent = "Bitte einen Namen eingeben."; return; }
+    $("add").disabled = true; msg.className = "hint"; msg.textContent = "";
+    try {
+      const answer = await call("add_person", name);
+      $("name").value = "";
+      showCode(answer.person.name, answer);
+      await load();
+    } catch (e) { if (!["signed out", "not admin"].includes(e.message)) { msg.className = "hint error"; msg.textContent = e.message; } }
+    finally { $("add").disabled = false; }
+  }
+  async function newCode(person, button) {
+    button.disabled = true;
+    try { showCode(person.name, await call("new_code", person.id)); await load(); }
+    catch (e) { $("listMsg").className = "hint error"; $("listMsg").textContent = e.message; }
+    finally { button.disabled = false; }
+  }
+  async function revoke(person, device) {
+    const own = device.id === me.device_id;
+    const text = own
+      ? `„${device.name}“ ist das Gerät, mit dem du gerade angemeldet bist. Gesperrt sendet es nichts mehr an den Server, und die Verwaltung schließt sich. Trotzdem sperren?`
+      : `„${device.name}“ von ${person.name} sperren? Das Gerät sendet dann nichts mehr an den Server; wieder verbinden geht nur mit einem neuen Code.`;
+    if (!confirm(text)) return;
+    try { await call("revoke_device", device.id); await load(); }
+    catch (e) { $("listMsg").className = "hint error"; $("listMsg").textContent = e.message; }
+  }
+
+  $("add").onclick = add;
+  $("name").addEventListener("keydown", e => { if (e.key === "Enter") add(); });
+  if (!session) closed("Öffne die Verwaltung über „Meine Aufnahmen“: In FLEX3 Light auf „Meine Aufnahmen verwalten“ klicken, dann oben auf „Verwaltung“.");
+  else load().catch(e => { if (!["signed out", "not admin"].includes(e.message)) closed(e.message); });
+</script>
+</body>
+</html>

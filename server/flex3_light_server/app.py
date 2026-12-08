@@ -19,6 +19,9 @@
     GET    /library/media/{id}/{file}          a video, subtitles, thumbnail or the summary, with range requests
     GET    /library/package/{id}               the zip file of a published recording
     GET    /library/package/{id}/{video}/{file} one file of it, for a browser that unpacks it itself
+    POST   /library/whoami                     who the page session belongs to, and whether they see "Verwaltung"
+    GET    /library/admin/                     the page "Verwaltung" (admin.html, no token needed)
+    POST   /library/admin/api/{call}           [arguments]: lecturers, codes and devices, for admins only (ADMIN_CALLS)
 
 Every other request carries "Authorization: Bearer <token>"; the page "Meine Aufnahmen"
 uses a page session instead (my_recordings.py), which media addresses carry as ?s=. The token decides the
@@ -58,7 +61,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
 from . import consent, profiles
-from .accounts import Accounts, InvalidKey
+from .accounts import Accounts, InvalidKey, connection_code
 from .assemble import join
 from .my_recordings import CALLS, MyRecordings, Sessions
 from .worker import ACTIONS, ROOT, Worker
@@ -111,10 +114,11 @@ def code_version(root: Path = ROOT) -> str:
 
 def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
                accounts: Accounts | None = None, keys=None, start_worker: bool = True,
-               name: str = "") -> FastAPI:
+               name: str = "", url: str = "") -> FastAPI:
     """keys: the project's key of a service ("openai", "assemblyai", "elevenlabs") or None;
     without keys the pipeline waits for them, like the app does. name: what the app shows as the
-    server's name, the computer's name if empty."""
+    server's name, the computer's name if empty. url: the address lecturers connect to, for the
+    connection codes of the page "Verwaltung"; the address of the request if empty."""
     name = (name or socket.gethostname()).strip()[:60]
     data_dir = Path(data_dir)
     accounts = accounts or Accounts(data_dir / "accounts.sqlite")
@@ -513,6 +517,76 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
         return StreamingResponse(chunks(), media_type="application/octet-stream",
                                  headers={"Content-Length": str(info.file_size)})
 
+    @app.post("/library/whoami")
+    def library_whoami(who: dict = Depends(viewer)):
+        return {"user_name": who.get("user_name", ""), "admin": accounts.is_admin(who["user_id"])}
+
+    # ---------------------------------------------------------- the page "Verwaltung" (since 2026-12-08)
+    # Lecturers, connection codes and devices in the browser, for lecturers marked as admin (admin.py
+    # make-admin). It is reached from "Meine Aufnahmen" and signs in with the same page session, so it
+    # needs no password of its own; the right is looked up anew on every request.
+
+    def admin(who: dict = Depends(viewer)) -> dict:
+        if not accounts.is_admin(who["user_id"]):
+            raise HTTPException(403, "Die Verwaltung ist nur für Admins.")
+        return who
+
+    def recordings_per_user() -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for f in sessions.glob("*/session.json"):
+            try:
+                user = json.loads(f.read_text(encoding="utf-8")).get("instructor_id", "")
+            except (OSError, ValueError):
+                continue
+            counts[user] = counts.get(user, 0) + 1
+        return counts
+
+    def code_for(user_id: str, request: Request) -> dict:
+        key = accounts.invite(user_id)
+        until = accounts.open_invites().get(user_id, {}).get("until", "")
+        return {"code": connection_code(key, url or str(request.base_url)), "until": until}
+
+    @app.get("/library/admin", include_in_schema=False)
+    def admin_root():
+        return RedirectResponse("admin/")
+
+    @app.get("/library/admin/", response_class=HTMLResponse)
+    def admin_page():
+        page = (Path(__file__).parent / "admin.html").read_text(encoding="utf-8")
+        return HTMLResponse(page, headers={"Cache-Control": "no-store"})
+
+    @app.post("/library/admin/api/{call}")
+    def admin_call(call: str, request: Request, args: list = Body(default=[]), who: dict = Depends(admin)):
+        try:
+            if call == "overview":
+                devices, invites, counts = accounts.devices(), accounts.open_invites(), recordings_per_user()
+                people = [{**u, "admin": bool(u["admin"]), "recordings": counts.get(u["id"], 0),
+                           "invites": invites.get(u["id"], {"count": 0, "until": ""}),
+                           "devices": [d for d in devices if d["user_id"] == u["id"]]}
+                          for u in accounts.users()]
+                return {"server": name, "url": url or str(request.base_url).rstrip("/"),
+                        "me": {"user_id": who["user_id"], "device_id": who.get("device_id", "")}, "people": people}
+            if call == "add_person":
+                person = str(args[0] if args else "").strip()
+                if accounts.find_user(person):
+                    raise ValueError(f"{person} gibt es schon. Ein neuer Code geht über „Neuer Code“ bei der Person.")
+                user = accounts.add_user(person)
+                logger.info("Admin %s added lecturer %s", who["user_id"], user["id"])
+                return {"person": user, **code_for(user["id"], request)}
+            if call == "new_code":
+                user_id = str(args[0] if args else "")
+                logger.info("Admin %s made a code for %s", who["user_id"], user_id)
+                return code_for(user_id, request)
+            if call == "revoke_device":
+                device_id = str(args[0] if args else "")
+                if not accounts.revoke(device_id):
+                    raise ValueError("Dieses Gerät ist schon gesperrt oder unbekannt.")
+                logger.info("Admin %s revoked device %s", who["user_id"], device_id)
+                return {"revoked": device_id}
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        raise HTTPException(404, "unknown call")
+
     return app
 
 
@@ -523,4 +597,5 @@ def app_from_env() -> FastAPI:
     secrets_file = os.environ.get("FLEX3_LIGHT_SERVER_SECRETS")
     secrets = json.loads(Path(secrets_file).read_text(encoding="utf-8")) if secrets_file else {}
     return create_app(data, tokens, keys=lambda service: secrets.get(service) or None,
-                      name=os.environ.get("FLEX3_LIGHT_SERVER_NAME", ""))
+                      name=os.environ.get("FLEX3_LIGHT_SERVER_NAME", ""),
+                      url=os.environ.get("FLEX3_LIGHT_SERVER_URL", "").rstrip("/"))

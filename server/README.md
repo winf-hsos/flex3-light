@@ -33,6 +33,9 @@ Every request except registration carries `Authorization: Bearer <token>`. The t
 | `POST /library/api/{call}` | `[arguments]`: an action of the page, by the names the app uses (`my_recordings.CALLS`), for the page session's lecturer and their recordings only |
 | `GET /library/media/{id}/{file}` | a video, its subtitles, the thumbnail or the summary of one's own recording, with range requests; the page session as `?s=` |
 | `GET /library/package/{id}` | the zip file of a published recording, a folder for each video |
+| `POST /library/whoami` | the page session's lecturer and whether they see "Verwaltung" |
+| `GET /library/admin/` | the page "Verwaltung" (`admin.html`), no token needed |
+| `POST /library/admin/api/{call}` | `overview`, `add_person` (name), `new_code` (user id), `revoke_device` (device id); for admins only, with the page session |
 
 ### Lecturers, keys and devices
 
@@ -42,7 +45,9 @@ Since 2026-11-06 a device connects itself (`accounts.py`). Whoever runs the serv
 python -m flex3_light_server.admin --data /srv/flex3-light --url https://flex3.example.org invite "Jane Doe"
 ```
 
-`users` and `devices` list what exists, `revoke <device_id>` blocks a device. The lecturer's id is also the key of their profile, so the profile is the user register of the FLEX3 IT concept (decision of 2026-11-06).
+`users` and `devices` list what exists, `revoke <device_id>` blocks a device.
+
+The same can be done in the browser on the page **Verwaltung** (since 2026-12-08), for lecturers with the admin right. It is given once on the command line, `make-admin "Jane Doe"` (`--remove` takes it back). An admin opens "Meine Aufnahmen" from the app as usual and finds "Verwaltung" in its menu; the page uses the same page session, so it needs no password of its own, and the server looks the right up on every request. It lists the lecturers with their recordings, devices (last contact, revoked) and open codes, creates a person with a connection code, makes a new code for someone, and blocks a device. A code is shown once. Its address is `url` from `config.json` (`FLEX3_LIGHT_SERVER_URL`), otherwise the address the page was reached at. The lecturer's id is also the key of their profile, so the profile is the user register of the FLEX3 IT concept (decision of 2026-11-06).
 
 ### Profiles
 

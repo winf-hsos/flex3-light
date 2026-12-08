@@ -65,6 +65,18 @@ Two firewalls stand between the users and Caddy. The script opens 443 in the ser
 
 When the server is reached under its name with https, the address in `config.json` and in the connection codes is `https://<name>`: `setup.sh --url https://<name>` once more.
 
+### Lecturers and the page Verwaltung
+
+The first lecturer, usually whoever runs the server, is created on the command line and given the admin right:
+
+```bash
+cd /opt/flex3-light/code/server
+sudo -u flex3 /opt/flex3-light/venv/bin/python -m flex3_light_server.admin --data /data/flex3-light --url https://<name> invite "Jane Doe"
+sudo -u flex3 /opt/flex3-light/venv/bin/python -m flex3_light_server.admin --data /data/flex3-light make-admin "Jane Doe"
+```
+
+After connecting the app with the printed code, everyone else is created in the browser: "Meine Aufnahmen verwalten" in the app, then "Verwaltung" in the menu of the page ([server/README.md](../server/README.md), "Lecturers, keys and devices").
+
 ### Testing over the VPN before any port is open
 
 Until 443 is open in both firewalls, only SSH may get through, even from the VPN. The server can be tested anyway through an SSH tunnel from the laptop:

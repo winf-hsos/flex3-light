@@ -8,6 +8,10 @@ token per person and device. A device can be revoked, for example a lost laptop.
 Keys and tokens are stored only as SHA-256 hashes, so a copy of the database does not let
 anyone connect. Everything lives in one SQLite file in the data folder, which moves along
 with the server from this computer to the workstation and later to the data centre.
+
+A lecturer marked as admin (admin.py make-admin, since 2026-12-08) also sees the page
+"Verwaltung" on the server, opened from "Meine Aufnahmen", where lecturers, codes and devices
+are managed in the browser.
 """
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ SEEN_EVERY = 60                                      # seconds between last_seen
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, created TEXT NOT NULL);
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, created TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS invites (
     key_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), created TEXT NOT NULL,
     expires TEXT NOT NULL, used TEXT, device_id TEXT);
@@ -81,6 +85,9 @@ class Accounts:
         self.lock = threading.Lock()
         with self.lock:
             self.db.executescript(SCHEMA)
+            columns = {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}
+            if "admin" not in columns:            # a database from before the admin page
+                self.db.execute("ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         self.db.close()
@@ -100,6 +107,23 @@ class Accounts:
     def users(self) -> list[dict]:
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM users ORDER BY name")]
+
+    def set_admin(self, user_id: str, on: bool = True) -> bool:
+        """Give or take the admin right; False if there is no such lecturer."""
+        with self.lock:
+            return self.db.execute("UPDATE users SET admin = ? WHERE id = ?", (int(on), user_id)).rowcount == 1
+
+    def is_admin(self, user_id: str) -> bool:
+        with self.lock:
+            row = self.db.execute("SELECT admin FROM users WHERE id = ?", (user_id or "",)).fetchone()
+        return bool(row and row["admin"])
+
+    def open_invites(self) -> dict[str, dict]:
+        """Per lecturer the codes not used and not expired: how many, and until when the last one holds."""
+        with self.lock:
+            rows = self.db.execute("SELECT user_id, COUNT(*) AS n, MAX(expires) AS until FROM invites "
+                                   "WHERE used IS NULL AND expires > ? GROUP BY user_id", (_stamp(_now()),)).fetchall()
+        return {r["user_id"]: {"count": r["n"], "until": r["until"]} for r in rows}
 
     def find_user(self, text: str) -> dict | None:
         """By id, or by name if exactly one lecturer has it."""

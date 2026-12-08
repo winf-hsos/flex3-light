@@ -690,6 +690,7 @@
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 6h5l2 2h9v10H4z"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M18.76 10.19 L21.48 10.50 L21.48 13.50 L18.76 13.81 L18.06 15.50 L19.77 17.64 L17.64 19.77 L15.50 18.06 L13.81 18.76 L13.50 21.48 L10.50 21.48 L10.19 18.76 L8.50 18.06 L6.36 19.77 L4.23 17.64 L5.94 15.50 L5.24 13.81 L2.52 13.50 L2.52 10.50 L5.24 10.19 L5.94 8.50 L4.23 6.36 L6.36 4.23 L8.50 5.94 L10.19 5.24 L10.50 2.52 L13.50 2.52 L13.81 5.24 L15.50 5.94 L17.64 4.23 L19.77 6.36 L18.06 8.50Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"/><path d="M15.5 4.9a3.2 3.2 0 0 1 0 6.2M17.5 14.6c1.9.6 3.1 2.3 3.5 4.9"/></symbol>
 </svg>
 
 <!-- the window has no frame, so these edges do the resizing -->
@@ -701,6 +702,7 @@
     <button class="nav server-only" data-page="library" onclick="showPage('library')"><svg class="i"><use href="#i-film"/></svg>Meine Aufnahmen<span id="libraryBadge"></span></button>
     <button class="nav server-only" data-page="modules" onclick="showPage('modules')"><svg class="i"><use href="#i-book"/></svg>Module</button>
     <button class="nav" data-page="settings" onclick="showPage('settings')"><svg class="i"><use href="#i-gear"/></svg>Einstellungen</button>
+    <button class="nav server-only" id="navAdmin" style="display:none" onclick="location.href = 'admin/'"><svg class="i"><use href="#i-people"/></svg>Verwaltung</button>
     <!-- in the app the menu is the window's head (since 2026-11-25): the free part moves the window -->
     <span class="head-drag pywebview-drag-region app-only"></span>
     <button class="win-btn" title="Minimieren" onclick="api().minimize()"><svg class="i"><use href="#i-minimize"/></svg></button>
@@ -3430,6 +3432,9 @@
     mediaBase = "media/";
     try { cutSettings = (await api().data()).cut || {}; } catch (e) { return; }
     showPage(first);
+    // admins get the page "Verwaltung" (admin.html) in the same tab, which keeps this page session
+    fetch("whoami", {method: "POST", headers: {"Authorization": "Bearer " + pageSession}})
+      .then(r => r.ok ? r.json() : {}).then(w => { if (w.admin) $("navAdmin").style.display = ""; }).catch(() => {});
     let polling = false;
     setInterval(() => {
       if (document.hidden || !pageSession || polling) return;
