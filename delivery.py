@@ -241,6 +241,10 @@ class Delivery:
         self._retry = 0
         self.last_exception = ""
         self.on_archived: Callable[[Path], None] | None = None   # called with each filed session folder
+        # the app's and OBS's logs for the server (app_logs.collect); sent when nothing else waits,
+        # after a start and after each recording
+        self.log_source: Callable[[], list[tuple[str, bytes]]] | None = None
+        self.logs_due = True
 
     def start(self, still_recording: Path | None = None) -> "Delivery":
         """Pick up unfinished sessions from earlier runs and start both threads.
@@ -297,6 +301,7 @@ class Delivery:
             s.data["state"] = "stopped" if save else "discarded"
             s.alttab_open = s.private_open = False
             s.save()
+        self.logs_due = True
         self.wake.set()
 
     def forget(self, s: Session) -> None:
@@ -531,6 +536,22 @@ class Delivery:
                     self._online()
                     return True
             except (OSError, ServerError) as e:
+                self._offline(e)
+                return False
+        if self.logs_due and self.log_source is not None:
+            try:
+                for kind, content in self.log_source():
+                    self.client.put_log(kind, content)
+                self.logs_due = False
+                self._online()
+                return True
+            except ServerError as e:
+                if e.status in (404, 405):         # a server from before 2026-12-08 takes no logs
+                    self.logs_due = False
+                else:
+                    self._offline(e)
+                    return False
+            except OSError as e:
                 self._offline(e)
                 return False
         if self.reachable is not True or time.time() - self.last_contact > 60:

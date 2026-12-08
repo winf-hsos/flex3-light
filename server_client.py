@@ -104,6 +104,10 @@ class ServerClient:
     def me(self) -> dict:
         return self._call("GET", "/me")[1]
 
+    def put_log(self, kind: str, content: bytes) -> None:
+        """The app's own log ("app") or OBS's ("obs"), for the page "Verwaltung" (app_logs.py)."""
+        self._call("PUT", f"/devices/log/{kind}", body=content, headers={"Content-Type": "text/plain; charset=utf-8"})
+
     def library_ticket(self) -> dict:
         """A one-time ticket for the page "Meine Aufnahmen" on the server: {"ticket", "path"}."""
         return self._call("POST", "/library/ticket")[1]

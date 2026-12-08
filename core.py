@@ -21,6 +21,7 @@ import webbrowser
 from pathlib import Path
 
 import activity
+import app_logs
 import hardware
 import identify
 import library
@@ -245,6 +246,7 @@ class Core:
         _move_token_out_of_settings(self.settings)
         _move_connection_into_servers(self.settings)
         self.delivery = Delivery(self.raw_dir, server_client(self.settings), self.profile)
+        self.delivery.log_source = app_logs.collect
         self.about = {"url": "", "name": "", "version": "", "at": 0.0}   # what the server in use says of itself
         self._asking_about = False
         # Since phase 5 (2026-11-09) the app only records: transcription, cut, rendering and the rest
@@ -477,6 +479,7 @@ class Core:
         save_settings(self.settings)
         self.delivery.client = server_client(self.settings)
         self.delivery.reachable, self.delivery.server_down_until = None, 0.0
+        self.delivery.logs_due = True            # the new server gets the logs too
         self.profile.status = "local"
         self.delivery.wake.set()                 # first sync of the profile right away
         local_server.ensure(c["url"])
