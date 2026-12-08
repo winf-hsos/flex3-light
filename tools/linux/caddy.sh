@@ -107,7 +107,10 @@ EOF
     chown root:root "$ENV_FILE"
     chmod 600 "$ENV_FILE"
     mkdir -p "$(dirname "$DROPIN")"
-    printf '[Service]\nEnvironmentFile=%s\n' "$ENV_FILE" > "$DROPIN"
+    # the package starts Caddy with --environ, which writes every variable into the journal, the EAB
+    # key included; started without it, the access stays in acme.env alone
+    printf '[Service]\nEnvironmentFile=%s\nExecStart=\nExecStart=%s run --config %s\n' \
+        "$ENV_FILE" "$(command -v caddy)" "$CADDYFILE" > "$DROPIN"
     systemctl daemon-reload
     for key in ACME_CA ACME_EAB_KEY_ID ACME_EAB_MAC_KEY; do
         grep -Eq "^$key=[^[:space:]]+" "$ENV_FILE" || { warn "$key is still empty in $ENV_FILE"; ready=0; }
