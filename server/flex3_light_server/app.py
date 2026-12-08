@@ -3,7 +3,10 @@
     PUT    /sessions/{id}                      open a session (idempotent)
     GET    /sessions/{id}                      state and the parts received so far
     PUT    /sessions/{id}/parts/{track}/{n}    one part of a track, body is the MP4, X-Content-SHA256 its hash
-    POST   /sessions/{id}/complete             session.json, the number of parts per track, the activity log
+    PUT    /sessions/{id}/parts/canvas/{n}     or one minute as OBS wrote it (Matroska), split here (canvas.py);
+                                               X-Canvas: {"screen_size", "camera", "freeze"}
+    POST   /sessions/{id}/complete             session.json, the number of parts per track ({"canvas": n} for
+                                               minutes), the activity log
     GET    /sessions/{id}/pipeline             where the pipeline stands for a recording of this lecturer
     POST   /sessions/{id}/pipeline             {"action": transcribe|retranscribe|cut|approve|render|summary}
     DELETE /sessions/{id}                      throw away a session that is not complete
@@ -31,7 +34,7 @@ uses a page session instead (my_recordings.py), which media addresses carry as ?
 device_id and the lecturer it belongs to (one token per person and device); devices get
 it by registering with an invitation key (accounts.py, admin.py). On completion the
 parts of each track are joined without re-encoding into a session folder after the
-FLEX3 contract: recording.mp4 (program mix), screen.mp4, camera.mp4, session.json and
+FLEX3 contract (minutes are split first): recording.mp4 (program mix), screen.mp4, camera.mp4, session.json and
 activity.json (programs in front and privacy-key spans, no window titles). Nothing is
 confirmed before the folder is complete. The pipeline then runs on it (worker.py), by
 itself if the lecturer's profile says so, otherwise on request.
@@ -63,7 +66,7 @@ from pathlib import Path
 from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
-from . import consent, profiles
+from . import canvas, consent, profiles
 from .accounts import Accounts, InvalidKey, connection_code
 from .assemble import join
 from .my_recordings import CALLS, MyRecordings, Sessions
@@ -135,13 +138,16 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
         d.mkdir(parents=True, exist_ok=True)
     store = profiles.Store(data_dir / "profiles")
     worker = Worker(data_dir, store, keys)
+    splitter = canvas.Splitter(incoming)
     if start_worker:
         worker.start()
+        splitter.start()
     identities = {t: v if isinstance(v, dict) else {"device_id": v} for t, v in (tokens or {}).items()}
     locks: dict[str, threading.Lock] = {}
     locks_guard = threading.Lock()
     app = FastAPI(title="FLEX3 Light server")
     app.state.worker = worker                 # for the tests and tools in the same process
+    app.state.splitter = splitter
 
     def lock(key: str) -> threading.Lock:
         with locks_guard:
@@ -190,6 +196,7 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
         for track in TRACK_FILES:
             d = incoming / sid / "parts" / track
             found[track] = sorted(int(p.stem) for p in d.glob("*.mp4")) if d.exists() else []
+        found[canvas.TRACK] = canvas.received(incoming / sid / "parts")
         return found
 
     version, started = code_version(), time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -214,8 +221,11 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
                 assembling += json.loads(f.read_text(encoding="utf-8")).get("state") == "assembling"
             except (OSError, ValueError):
                 pass
-        return {"name": name, "version": version, "started": started, "busy": active or queued > 0 or assembling > 0,
-                "active": active, "queued": queued, "assembling": assembling}
+        splitting = len(splitter.pending()) + (splitter.active is not None)
+        return {"name": name, "version": version, "started": started,
+                "busy": active or queued > 0 or assembling > 0 or splitting > 0,
+                "active": active, "queued": queued, "assembling": assembling, "splitting": splitting,
+                "parts": ["tracks", canvas.TRACK]}      # canvas: this server splits minutes itself
 
     @app.post("/devices/register")
     def register(body: dict):
@@ -290,14 +300,22 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
     @app.put("/sessions/{sid}/parts/{track}/{index}")
     async def put_part(sid: str, track: str, index: int, request: Request, device_id: str = Depends(device)):
         d = folder(sid)
-        if track not in TRACK_FILES or not 0 <= index < MAX_PARTS:
+        if track not in (*TRACK_FILES, canvas.TRACK) or not 0 <= index < MAX_PARTS:
             raise HTTPException(400, "invalid track or index")
         expected = request.headers.get("x-content-sha256", "").lower()
         if not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise HTTPException(400, "X-Content-SHA256 missing")
+        meta = None
+        if track == canvas.TRACK:
+            try:
+                meta = canvas.layout(request.headers.get("x-canvas", ""))
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from None
         if owned(sid, device_id)["state"] != "open":
             raise HTTPException(409, "session is no longer open")
         target = d / "parts" / track / f"{index:04d}.mp4"
+        if meta is not None:
+            target = canvas.minute(d / "parts", index)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(f"{target.name}.{threading.get_ident()}.tmp")
         digest = hashlib.sha256()
@@ -308,7 +326,11 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
         if digest.hexdigest() != expected:
             tmp.unlink(missing_ok=True)
             raise HTTPException(400, "checksum mismatch")
-        os.replace(tmp, target)          # sending the same part twice just replaces it
+        if meta is not None:
+            canvas.store(d / "parts", index, tmp, expected, meta)
+            splitter.wake.set()
+        else:
+            os.replace(tmp, target)          # sending the same part twice just replaces it
         return {"received": index}
 
     @app.post("/sessions/{sid}/complete")
@@ -325,8 +347,11 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
                 raise HTTPException(422, f"session.json lacks {', '.join(missing)}")
             if session["session_id"] != sid:
                 raise HTTPException(422, "session_id does not match")
-            if not counts.get("mix") or any(t not in TRACK_FILES or not isinstance(n, int) or n < 0
-                                            for t, n in counts.items()):
+            if set(counts) == {canvas.TRACK}:
+                if not isinstance(counts[canvas.TRACK], int) or not 0 < counts[canvas.TRACK] <= MAX_PARTS:
+                    raise HTTPException(422, "canvas must name the number of minutes")
+            elif not counts.get("mix") or any(t not in TRACK_FILES or not isinstance(n, int) or n < 0
+                                              for t, n in counts.items()):
                 raise HTTPException(422, "parts must name a count per track, mix included")
             have = parts(sid)
             gaps = {t: sorted(set(range(n)) - set(have[t])) for t, n in counts.items() if n}
@@ -337,16 +362,34 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
                 activity = clean_activity(body.get("activity"))
             except ValueError as e:
                 raise HTTPException(422, str(e)) from None
-            state.update(state="assembling", error=None)
+            # kept in the state, so a restart of the server picks the session up again (resume_assembling)
+            state.update(state="assembling", error=None,
+                         completion={"session": session, "parts": counts, "who": who, "activity": activity})
             write_state(sid, state)
         threading.Thread(target=assemble, args=(sid, session, counts, who, activity), daemon=True).start()
         return JSONResponse({"state": "assembling"}, status_code=202)
+
+    def split_minutes(sid: str, n: int) -> dict:
+        """Wait until the splitter has done all n minutes; the counts of the tracks they gave."""
+        parts_dir = incoming / sid / "parts"
+        while True:
+            for i in range(n):
+                err = splitter.error(parts_dir, i)
+                if err:
+                    raise RuntimeError(f"Minute {i + 1} ließ sich nicht aufteilen: {err}")
+            if all(canvas.is_split(canvas.minute(parts_dir, i)) for i in range(n)):
+                break
+            splitter.wake.set()
+            time.sleep(1)
+        return {"mix": n, "screen": n, "camera": n if canvas.camera_of(parts_dir) else 0}
 
     def assemble(sid: str, session: dict, counts: dict, who: dict, activity: dict | None = None) -> None:
         device_id = who["device_id"]
         d = incoming / sid
         out = d / "out"
         try:
+            if canvas.TRACK in counts:
+                counts = split_minutes(sid, counts[canvas.TRACK])
             shutil.rmtree(out, ignore_errors=True)
             out.mkdir()
             tracks = []
@@ -379,6 +422,22 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
             logger.error("Assembling session %s failed: %s", sid, e)
             with lock(sid):
                 write_state(sid, {"device_id": device_id, "state": "open", "error": str(e)})
+
+    def resume_assembling() -> None:
+        """Sessions that were being assembled when the server stopped: start again where they were."""
+        for f in sorted(incoming.glob("*/state.json")):
+            try:
+                state = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            c = state.get("completion")
+            if state.get("state") == "assembling" and c:
+                logger.info("Resuming session %s", f.parent.name)
+                threading.Thread(target=assemble, args=(f.parent.name, c["session"], c["parts"], c["who"],
+                                                        c.get("activity")), daemon=True).start()
+
+    if start_worker:
+        resume_assembling()
 
     @app.delete("/sessions/{sid}")
     def delete(sid: str, device_id: str = Depends(device)):

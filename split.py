@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -103,8 +104,12 @@ def split_recording(source: Path, screen_out: Path, camera_out: Path | None,
         if out:
             outputs += ["-map", f"[{label}]", "-map", "0:a?", *encode, "-c:a", "copy", str(out)]
     screen_out.parent.mkdir(parents=True, exist_ok=True)
-    flags = NO_WINDOW | (BELOW_NORMAL_PRIORITY if low_priority else 0)
-    p = subprocess.Popen([ffmpeg(), "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
+    flags, nice = NO_WINDOW, []
+    if low_priority and os.name == "nt":
+        flags |= BELOW_NORMAL_PRIORITY
+    elif low_priority and shutil.which("nice"):
+        nice = ["nice", "-n", "10"]           # on a Linux server: below the requests it answers
+    p = subprocess.Popen([*nice, ffmpeg(), "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
                           "-i", str(source), "-filter_complex", ";".join(graph), *outputs],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=flags)
     for line in p.stdout:

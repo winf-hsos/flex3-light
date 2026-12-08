@@ -13,7 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-NO_WINDOW = 0x08000000      # CREATE_NO_WINDOW: no console flashing up from a windowed app
+# CREATE_NO_WINDOW: no console flashing up from a windowed app; 0 elsewhere, where the flag does not
+# exist and subprocess refuses it (the server splits recordings on Linux, 2026-12-08)
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
 @functools.cache
