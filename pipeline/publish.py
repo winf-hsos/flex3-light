@@ -1,17 +1,19 @@
 """Step "publish", first part: the finished files leave the session folder for the folder from
 which the lecturer uploads them, named the way Opencast uploads are named (decision of
-2026-11-05):
+2026-11-05). Since 2026-12-08 each video has a folder of its own, named like the video, with
+everything that belongs to it; <video> stands for that name, <date> - <module> - <title> for the
+long version:
 
-  <root>\\<term>\\<module>\\<date> - <module> - <title>.mp4                the long version
-  <root>\\<term>\\<module>\\<date> - <module> - <title>.<language>.vtt     its subtitles
-  <root>\\<term>\\<module>\\<date> - <module> - <title> - <clip>.mp4       each clip, with its .vtt
-  <root>\\<term>\\<module>\\<date> - <module> - <title> - <topic>.mp4      each topic video (products.py),
-                                                                     with its .vtt, .jpg and .txt
-  <root>\\<term>\\<module>\\<date> - <module> - <title> - Zusammenfassung.pdf
+  <root>\\<term>\\<module>\\<video>\\<video>.mp4                the video
+  <root>\\<term>\\<module>\\<video>\\<video>.<language>.vtt     its subtitles
+  <root>\\<term>\\<module>\\<video>\\<video>.jpg, .txt          picture and text of a topic video
 
-and since 2026-11-13 what languages.py made: the subtitles of each video in more languages, named like
-those of the spoken language, and each video with captions in the picture as
-<name of the video> (Untertitel EN).mp4. In a package the videos carry their subtitles as tracks too.
+where <video> is the long version, <long version> - <clip> for each clip and <long version> - <topic>
+for each topic video (products.py). The summary lies with the long version, as
+<long version> - Zusammenfassung.pdf. Since 2026-11-13 what languages.py made comes along: the
+subtitles of each video in more languages, named like those of the spoken language, and each video
+with captions in the picture as <video> (Untertitel EN).mp4 in the folder of that video. In a package
+the videos carry their subtitles as tracks too.
 
 The files are moved, not copied. publish.json in the session folder records where each one
 went, so that the window still plays them and the next publication of a new render replaces
@@ -74,7 +76,7 @@ def plan(folder: Path, root: Path) -> list[tuple[str, Path]]:
     for name in made.get("files", []):
         m = re.fullmatch(r"edited(\.([a-z]{2})\.vtt|\.mp4)", name)
         if m:
-            moves.append((name, out_dir / f"{base}{m.group(1)}"))
+            moves.append((name, out_dir / base / f"{base}{m.group(1)}"))
             if m.group(2):
                 languages.append(m.group(2))
     used: set[str] = set()
@@ -84,11 +86,12 @@ def plan(folder: Path, root: Path) -> list[tuple[str, Path]]:
         while name.lower() in used:                        # two clips with the same title
             name, k = f"{title} ({k})", k + 1
         used.add(name.lower())
-        moves.append((clip["file"], out_dir / f"{base} - {name}.mp4"))
+        video = f"{base} - {name}"
+        moves.append((clip["file"], out_dir / video / f"{video}.mp4"))
         for lang in languages:
             vtt = f"{Path(clip['file']).stem}.{lang}.vtt"
             if locate(folder, vtt):
-                moves.append((vtt, out_dir / f"{base} - {name}.{lang}.vtt"))
+                moves.append((vtt, out_dir / video / f"{video}.{lang}.vtt"))
     from . import products                                # it needs render, which needs this module
     for video in products.finished(folder):              # the approved topic videos of this render
         title = clean(video.get("title", "")) or video["name"]
@@ -96,18 +99,18 @@ def plan(folder: Path, root: Path) -> list[tuple[str, Path]]:
         while name.lower() in used:
             name, k = f"{title} ({k})", k + 1
         used.add(name.lower())
-        stems[video["name"]] = f"{base} - {name}"
+        stems[video["name"]] = own = f"{base} - {name}"
         for file in video.get("files", []):
-            moves.append((file, out_dir / f"{base} - {name}{file[len(video['name']):]}"))
+            moves.append((file, out_dir / own / f"{own}{file[len(video['name']):]}"))
     from . import languages
     for x in languages.finished(folder):                 # subtitles in more languages, captions in the picture
         if x["video"] in stems:
             target = f"{stems[x['video']]}.{x['language']}.vtt" if x["kind"] == "vtt" else \
                 f"{stems[x['video']]} (Untertitel {x['language'].upper()}).mp4"
-            moves.append((x["file"], out_dir / target))
+            moves.append((x["file"], out_dir / stems[x["video"]] / target))
     s = files.read_json(folder / "summary.json")
     if s.get("signature") and s.get("signature") == made.get("signature") and locate(folder, "summary.pdf"):
-        moves.append(("summary.pdf", out_dir / f"{base} - {SUMMARY_NAME}.pdf"))
+        moves.append(("summary.pdf", out_dir / base / f"{base} - {SUMMARY_NAME}.pdf"))
     return moves
 
 
@@ -134,7 +137,8 @@ def current(folder: Path) -> bool:
     done = p.get("files", {})
     names = [name for name, _ in plan(Path(folder), Path(p.get("folder") or "."))]
     if p.get("package"):                               # downloaded from the server: the same files, nothing moved
-        return p.get("signature") == _render_signature(Path(folder)) and set(names) == set(done)
+        packed = dict(package_names(folder))           # a package of before 2026-12-08 has no folders: packed again
+        return p.get("signature") == _render_signature(Path(folder)) and done == packed
     return bool(p) and p.get("signature") == _render_signature(Path(folder)) and \
         all(Path(t).exists() for t in done.values()) and set(names) == set(done) and \
         not any((Path(folder) / name).exists() for name in names)    # rendered again into the folder
@@ -180,35 +184,43 @@ def run(folder: Path, root: Path, discard: Callable[[Path], None] | None = None)
                 files.retry(lambda: shutil.move(str(source), str(target)))
             else:                                     # moved before; follows a changed name
                 where = locate(folder, name)
-                if where != target:
+                if where != target:                   # e.g. into the video's own folder (2026-12-08)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     files.retry(lambda: shutil.move(str(where), str(target)))
             moved[name] = str(target)
     except Exception:
         record()                                      # the window still finds what moved so far
         raise
+    out_dir = target_dir(folder, root)
     for old in before.values():                       # files of an earlier render that are not wanted now
         if old not in moved.values() and Path(old).exists():
             discard(Path(old))
+    for old in before.values():                       # the folder of a clip that is gone or was renamed
+        _drop_if_empty(Path(old).parent, out_dir)
     before = {}
     return record()
+
+
+def _drop_if_empty(directory: Path, out_dir: Path) -> None:
+    """Remove a video's folder below out_dir once nothing is left in it; never out_dir itself."""
+    try:
+        if directory.parent == out_dir and directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- the server: a package to download
 # On the server the files stay in the session folder; the lecturer downloads them as one zip
 # file with the names above and uploads them to Opencast by hand, until FLEX3 talks to
 # Opencast itself (plan of 2026-11-06, phase 4). publish.json then says "package": true and
-# lists the names in the package instead of where files went.
+# lists the names in the package instead of where files went. Like the upload folder, the package
+# has a folder for each video (since 2026-12-08), so a name in it is "<video>/<file>".
 
 def package_names(folder: Path) -> list[tuple[str, str]]:
     """(file in the session folder, its name in the package) for everything plan() would move."""
-    return [(name, target.name) for name, target in plan(Path(folder), Path("."))]
-
-
-def flat_name(name: str) -> bool:
-    """True for a plain file name as a package holds it: no folder, no drive, nothing Windows forbids."""
-    return (bool(name) and name == Path(name).name and "\\" not in name and ":" not in name
-            and not _FORBIDDEN.search(name) and name.strip(". ") != "")
+    return [(name, target.relative_to(target.parent.parent).as_posix())
+            for name, target in plan(Path(folder), Path("."))]
 
 
 def tracks(name: str, names: list[tuple[str, str]]) -> list[tuple[str, str]]:

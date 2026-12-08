@@ -167,10 +167,12 @@ Summary, a version in simple language, topic overview and quiz from `transcript.
 
 **Publishing, first part: the files move to the upload folder** (decision of the project lead, 2026-11-05). The Opencast upload is still manual, and Opencast wants file names that begin with the ISO date of the recording, followed by the module and the title, each separated by " - ". The button "Veröffentlichen" (`pipeline/publish.py`) moves, never copies, everything the last render made into `<Veröffentlichen>\<term>\<module>\`, by default next to the recordings in the archive and changeable in the settings:
 
-    2026-11-04 - Digitalisierung und Programmierung - Algorithmen.mp4
-    2026-11-04 - Digitalisierung und Programmierung - Algorithmen.de.vtt
-    2026-11-04 - Digitalisierung und Programmierung - Algorithmen - <clip title>.mp4   (and its .vtt)
-    2026-11-04 - Digitalisierung und Programmierung - Algorithmen - Zusammenfassung.pdf
+    2026-11-04 - Digitalisierung und Programmierung - Algorithmen        2026-11-04 - Digitalisierung und Programmierung - Algorithmen.mp4
+        2026-11-04 - Digitalisierung und Programmierung - Algorithmen.de.vtt
+        2026-11-04 - Digitalisierung und Programmierung - Algorithmen - Zusammenfassung.pdf
+    2026-11-04 - Digitalisierung und Programmierung - Algorithmen - <clip title>        2026-11-04 - Digitalisierung und Programmierung - Algorithmen - <clip title>.mp4   (and its .vtt)
+
+Since 2026-12-08 every video has a folder of its own, named like the video, with its subtitles, the version with captions in the picture and, for a topic video, its preview picture and text; the summary lies with the long version. The files keep their full names, since Opencast takes the title from the name. A recording published flat before stays as it is until it is published again, which moves its files into the folders; a package on the server made before is packed again.
 
 The title is the one on the title card, otherwise the topic of the recording. Characters Windows does not allow are dropped, a colon becomes a dash, and a " - " inside a part becomes " – ", so that the separators stay unambiguous; two clips with the same title get "(2)". The summary goes along only if it belongs to the same render. `publish.json` in the session folder records where each file went, so the window still plays the videos and opens the PDF from there. After a new render, or after a summary that was finished later, the station is open again; publishing once more replaces the old files and sends files that are no longer wanted, such as a clip that was dropped, to the recycle bin. A file at the target that FLEX3 Light did not put there is never overwritten; publishing then stops before anything moves.
 

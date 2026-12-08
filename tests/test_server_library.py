@@ -123,7 +123,8 @@ def test_the_cut_is_approved_and_published_as_a_package(tmp_path):
     assert call("recording", MINE)["stations"]["publish"] == "open"
     plan = call("publish_plan", MINE)
     assert plan["term"] == "2026-27 - WS" and plan["module"] == "Digitization and Programming"
-    assert plan["files"][0] == "2026-11-09 - Digitization and Programming - Bits and Bytes.mp4"   # the title card
+    video = "2026-11-09 - Digitization and Programming - Bits and Bytes"                       # the title card
+    assert plan["files"][0] == f"{video}/{video}.mp4"                                         # in its own folder
     assert files.read_json(folder / "session.json").get("consent") is None
     assert call("publish", MINE) == ""
     meta = files.read_json(folder / "session.json")                       # publishing is the release

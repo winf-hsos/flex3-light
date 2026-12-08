@@ -1809,7 +1809,11 @@
     box.appendChild(head);
     const note = el("p", "cut-summary");
     box.appendChild(note);
-    const list = names => { const ul = el("ul", "publish-files"); for (const n of names) ul.appendChild(el("li", "", n)); return ul; };
+    const list = names => {                                   // "<video>/<file>" shown the Windows way
+      const ul = el("ul", "publish-files");
+      for (const n of names) ul.appendChild(el("li", "", n.replaceAll("/", "\\")));
+      return ul;
+    };
     if (st === "soon") {
       note.textContent = SERVER
         ? "Wenn das geschnittene Video fertig ist, lädst du hier Videos, Untertitel und Zusammenfassung herunter, "
@@ -1837,7 +1841,8 @@
         + "Vorher bleibt sie unveröffentlicht, auch wenn sie später an den FLEX3-Server geht."));
       foot.append(button("btn primary", "Herunterladen", () => publishOnServer(true)), ...change());
     } else if (st === "done") {
-      const names = Object.values(p.files || {}).map(f => f.split(/[\\/]/).pop()).sort();
+      const names = Object.values(p.files || {})                  // below the folder: "<video>\<file>" since 2026-12-08
+        .map(f => f.startsWith(p.folder) ? f.slice(p.folder.length).replace(/^[\\/]+/, "") : f.split(/[\\/]/).pop()).sort();
       note.textContent = `Am ${fmtDate(p.published)} verschoben nach ${p.folder}.`;
       box.appendChild(list(names));
       foot.append(button("btn primary", "Ordner öffnen", () => api().open_published(selectedId)),
@@ -1905,11 +1910,15 @@
     const plan = await api().publish_plan(id);
     const term = await root.getDirectoryHandle(plan.term, {create: true});
     const target = await term.getDirectoryHandle(plan.module, {create: true});
-    for (const [k, name] of plan.files.entries()) {
+    for (const [k, name] of plan.files.entries()) {         // "<video>/<file>": a folder for each video
       progress(`Datei ${k + 1} von ${plan.files.length} …`);
-      const r = await fetch(`package/${encodeURIComponent(id)}/${encodeURIComponent(name)}?s=${encodeURIComponent(pageSession)}`);
-      if (!r.ok) throw new Error(`${name} ließ sich nicht holen (Fehler ${r.status}).`);
-      const file = await target.getFileHandle(name, {create: true});
+      const parts = name.split("/"), base = parts.pop();
+      const r = await fetch(`package/${encodeURIComponent(id)}/${name.split("/").map(encodeURIComponent).join("/")}`
+                            + `?s=${encodeURIComponent(pageSession)}`);
+      if (!r.ok) throw new Error(`${base} ließ sich nicht holen (Fehler ${r.status}).`);
+      let dir = target;
+      for (const part of parts) dir = await dir.getDirectoryHandle(part, {create: true});
+      const file = await dir.getFileHandle(base, {create: true});
       await r.body.pipeTo(await file.createWritable());   // written beside it and swapped in at the end
     }
     return `Entpackt in deinen Ordner zum Hochladen: ${root.name}\\${plan.term}\\${plan.module}`;

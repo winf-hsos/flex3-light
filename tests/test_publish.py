@@ -1,4 +1,5 @@
-"""Publishing, first part: the finished files move to the upload folder under Opencast names."""
+"""Publishing, first part: the finished files move to the upload folder under Opencast names, each
+video in a folder of its own."""
 from __future__ import annotations
 
 import sys
@@ -46,11 +47,11 @@ def test_names_follow_the_opencast_pattern(tmp_path):
     root = tmp_path / "out"
     names = {n: t for n, t in publish.plan(folder, root)}
     target = root / "2026-27 - WS" / "Digitalisierung und Programmierung"
-    assert names["edited.mp4"] == target / f"{BASE}.mp4"
-    assert names["edited.en.vtt"] == target / f"{BASE}.en.vtt"
-    assert names["clip-01.mp4"] == target / f"{BASE} - Einführung.mp4"
-    assert names["clip-02.de.vtt"] == target / f"{BASE} - Sortieren.de.vtt"
-    assert names["summary.pdf"] == target / f"{BASE} - Zusammenfassung.pdf"
+    assert names["edited.mp4"] == target / BASE / f"{BASE}.mp4"
+    assert names["edited.en.vtt"] == target / BASE / f"{BASE}.en.vtt"
+    assert names["clip-01.mp4"] == target / f"{BASE} - Einführung" / f"{BASE} - Einführung.mp4"
+    assert names["clip-02.de.vtt"] == target / f"{BASE} - Sortieren" / f"{BASE} - Sortieren.de.vtt"
+    assert names["summary.pdf"] == target / BASE / f"{BASE} - Zusammenfassung.pdf"   # with the long version
     assert "clip-01.en.vtt" not in names                    # only subtitles that exist
 
 
@@ -67,9 +68,10 @@ def test_publishing_moves_and_the_window_still_finds_everything(tmp_path):
     root = tmp_path / "out"
     report = publish.run(folder, root)
     target = root / "2026-27 - WS" / "Digitalisierung und Programmierung"
-    assert not (folder / "edited.mp4").exists() and (target / f"{BASE}.mp4").exists()
+    assert not (folder / "edited.mp4").exists() and (target / BASE / f"{BASE}.mp4").exists()
     assert report["folder"] == str(target) and len(report["files"]) == 8
-    assert publish.locate(folder, "clip-02.mp4") == target / f"{BASE} - Sortieren.mp4"
+    assert publish.locate(folder, "clip-02.mp4") == target / f"{BASE} - Sortieren" / f"{BASE} - Sortieren.mp4"
+    assert sorted(p.name for p in target.iterdir()) == [BASE, f"{BASE} - Einführung", f"{BASE} - Sortieren"]
     assert publish.current(folder) and summary.current(folder)
 
 
@@ -82,9 +84,9 @@ def test_a_new_render_replaces_the_old_files_and_drops_lost_clips(tmp_path):
     gone = []
     publish.run(folder, root, discard=lambda p: (gone.append(p.name), p.unlink()))
     target = root / "2026-27 - WS" / "Digitalisierung und Programmierung"
-    assert (target / f"{BASE}.mp4").read_text(encoding="utf-8") == "edited.mp4 r2"
+    assert (target / BASE / f"{BASE}.mp4").read_text(encoding="utf-8") == "edited.mp4 r2"
     assert f"{BASE} - Sortieren.mp4" in gone and f"{BASE} - Zusammenfassung.pdf" in gone
-    assert not (target / f"{BASE} - Sortieren.mp4").exists()
+    assert not (target / f"{BASE} - Sortieren").exists()               # its folder goes with it
     assert publish.current(folder)
 
 
@@ -101,7 +103,7 @@ def test_a_summary_finished_later_reopens_publishing(tmp_path):
 
 def test_a_foreign_file_at_the_target_is_never_overwritten(tmp_path):
     folder = session(tmp_path)
-    target = tmp_path / "out" / "2026-27 - WS" / "Digitalisierung und Programmierung"
+    target = tmp_path / "out" / "2026-27 - WS" / "Digitalisierung und Programmierung" / BASE
     target.mkdir(parents=True)
     (target / f"{BASE}.mp4").write_text("mine", encoding="utf-8")
     with pytest.raises(FileExistsError):
@@ -123,10 +125,41 @@ def test_rendering_again_into_the_folder_reopens_publishing(tmp_path):
     folder = session(tmp_path)
     publish.run(folder, tmp_path / "out")
     target = tmp_path / "out" / "2026-27 - WS" / "Digitalisierung und Programmierung"
-    (target / f"{BASE} - Sortieren.mp4").unlink()                    # deleted by hand
+    (target / f"{BASE} - Sortieren" / f"{BASE} - Sortieren.mp4").unlink()   # deleted by hand
     assert render.missing(folder) == ["clip-02.mp4"] and not publish.current(folder)
     (folder / "clip-02.mp4").write_text("clip-02.mp4 r1", encoding="utf-8")   # what "Neu rendern" brings back
     (folder / "edited.mp4").write_text("edited.mp4 r1", encoding="utf-8")
     assert render.missing(folder) == [] and not publish.current(folder)
     publish.run(folder, tmp_path / "out")
     assert publish.current(folder) and not (folder / "edited.mp4").exists()
+
+
+def test_files_published_flat_before_move_into_their_folders(tmp_path):
+    folder = session(tmp_path)
+    root = tmp_path / "out"
+    target = root / "2026-27 - WS" / "Digitalisierung und Programmierung"
+    target.mkdir(parents=True)
+    old = {}
+    for name, t in publish.plan(folder, root):             # the layout before 2026-12-08
+        (folder / name).replace(target / t.name)
+        old[name] = str(target / t.name)
+    files.write_json(folder / "publish.json", {"signature": "r1", "folder": str(target), "files": old})
+    assert publish.current(folder)                         # published is published; nothing reopens
+    publish.run(folder, root)
+    assert sorted(p.name for p in target.iterdir()) == [BASE, f"{BASE} - Einführung", f"{BASE} - Sortieren"]
+    assert publish.locate(folder, "summary.pdf") == target / BASE / f"{BASE} - Zusammenfassung.pdf"
+    assert publish.current(folder)
+
+
+def test_a_package_has_a_folder_for_each_video(tmp_path):
+    folder = session(tmp_path)
+    names = dict(publish.package_names(folder))
+    assert names["edited.mp4"] == f"{BASE}/{BASE}.mp4"
+    assert names["clip-01.de.vtt"] == f"{BASE} - Einführung/{BASE} - Einführung.de.vtt"
+    assert names["summary.pdf"] == f"{BASE}/{BASE} - Zusammenfassung.pdf"
+    report = {"signature": "r1", "package": True, "folder": "",
+              "files": {n: packed.split("/")[1] for n, packed in names.items()}}
+    files.write_json(folder / "publish.json", report)      # a flat package of before 2026-12-08
+    assert not publish.current(folder)                     # is packed again
+    files.write_json(folder / "publish.json", {**report, "files": names})
+    assert publish.current(folder)

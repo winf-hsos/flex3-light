@@ -18,7 +18,7 @@
     POST   /library/api/{call}                 [arguments]: an action of the page (my_recordings.CALLS)
     GET    /library/media/{id}/{file}          a video, subtitles, thumbnail or the summary, with range requests
     GET    /library/package/{id}               the zip file of a published recording
-    GET    /library/package/{id}/{file}        one file of it, for a browser that unpacks it itself
+    GET    /library/package/{id}/{video}/{file} one file of it, for a browser that unpacks it itself
 
 Every other request carries "Authorization: Bearer <token>"; the page "Meine Aufnahmen"
 uses a page session instead (my_recordings.py), which media addresses carry as ?s=. The token decides the
@@ -490,10 +490,12 @@ def create_app(data_dir: Path, tokens: dict[str, str | dict] | None = None,
             raise HTTPException(404, "no package of what is published now")
         return FileResponse(path, media_type="application/zip", filename=r.package_name(sid))
 
-    @app.get("/library/package/{sid}/{name}")
+    @app.get("/library/package/{sid}/{name:path}")
     def library_package_file(sid: str, name: str, who: dict = Depends(viewer)):
         """One file of the package, for a browser that unpacks it into the lecturer's folder for uploads
-        itself (since 2026-11-25); the package is stored, so the file streams out of it as it is."""
+        itself (since 2026-11-25); the package is stored, so the file streams out of it as it is. The
+        name is the one in the package, with the video's folder ("<video>/<file>", since 2026-12-08);
+        only names the package holds are served."""
         path = mine(who).package(sid)
         if path is None:
             raise HTTPException(404, "no package of what is published now")

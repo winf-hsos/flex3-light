@@ -142,6 +142,7 @@ def test_the_languages_of_a_recording_from_the_settings_to_the_package(tmp_path)
     names = dict(publish.package_names(folder))
     assert names["edited.en.vtt"].endswith("Signale.en.vtt")
     assert names["edited.burned.en.mp4"].endswith("Signale (Untertitel EN).mp4")
+    assert names["edited.burned.en.mp4"].split("/")[0] == names["edited.mp4"].split("/")[0]   # beside its video
     publish.make_package(folder, tmp_path / "p.zip")
     with zipfile.ZipFile(tmp_path / "p.zip") as z:
         z.extract(names["edited.mp4"], tmp_path / "out")
