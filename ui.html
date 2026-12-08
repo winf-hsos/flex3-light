@@ -1817,9 +1817,9 @@
     if (st === "soon") {
       note.textContent = SERVER
         ? "Wenn das geschnittene Video fertig ist, lädst du hier Videos, Untertitel und Zusammenfassung herunter, "
-          + "benannt nach Datum, Modul und Titel, so wie du sie in Opencast hochlädst."
+          + "je Video in einem Ordner mit Datum und Titel, den du in Opencast als Titel übernimmst."
         : "Wenn das geschnittene Video fertig ist, wandern hier Videos, Untertitel und Zusammenfassung "
-          + "in den Ordner, aus dem du sie hochlädst, benannt nach Datum, Modul und Titel.";
+          + "in den Ordner, aus dem du sie hochlädst, je Video in einem Ordner mit Datum und Titel.";
       return;
     }
     const foot = el("div", "cut-foot");
@@ -1916,10 +1916,17 @@
       const r = await fetch(`package/${encodeURIComponent(id)}/${name.split("/").map(encodeURIComponent).join("/")}`
                             + `?s=${encodeURIComponent(pageSession)}`);
       if (!r.ok) throw new Error(`${base} ließ sich nicht holen (Fehler ${r.status}).`);
-      let dir = target;
-      for (const part of parts) dir = await dir.getDirectoryHandle(part, {create: true});
-      const file = await dir.getFileHandle(base, {create: true});
-      await r.body.pipeTo(await file.createWritable());   // written beside it and swapped in at the end
+      try {
+        let dir = target;
+        for (const part of parts) dir = await dir.getDirectoryHandle(part, {create: true});
+        const file = await dir.getFileHandle(base, {create: true});
+        await r.body.pipeTo(await file.createWritable());   // written beside it and swapped in at the end
+      } catch (e) {
+        // Edge and Chrome report a path longer than Windows allows (260 characters) as not found
+        if (e.name !== "NotFoundError") throw e;
+        throw new Error(`${name.replaceAll("/", "\\")} ließ sich nicht anlegen, wahrscheinlich ist der Pfad für Windows zu lang. `
+                        + `Wähle einen Ordner zum Hochladen weiter oben, etwa direkt unter C:\\, und lade erneut herunter.`);
+      }
     }
     return `Entpackt in deinen Ordner zum Hochladen: ${root.name}\\${plan.term}\\${plan.module}`;
   }

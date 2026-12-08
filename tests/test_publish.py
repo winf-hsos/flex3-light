@@ -1,5 +1,5 @@
-"""Publishing, first part: the finished files move to the upload folder under Opencast names, each
-video in a folder of its own."""
+"""Publishing, first part: the finished files move to the upload folder, each video in a folder of
+its own that carries its name, the files in it with short names."""
 from __future__ import annotations
 
 import sys
@@ -10,7 +10,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pipeline import files, publish, summary  # noqa: E402
 
-BASE = "2026-11-04 - Digitalisierung und Programmierung - Algorithmen"
+BASE = "2026-11-04 - Algorithmen"                       # the long version's folder: no module, it is the folder above
+INTRO, SORT = "2026-11-04 - Einführung", "2026-11-04 - Sortieren"
 
 
 def session(tmp_path: Path, signature="r1", clips=("Einführung", "Sortieren"), with_summary=True) -> Path:
@@ -42,25 +43,33 @@ def test_clean_keeps_the_parts_apart_and_windows_happy():
     assert publish.clean('a<b>"c|d*') == "abcd"
 
 
-def test_names_follow_the_opencast_pattern(tmp_path):
+def test_names_are_short_in_named_folders(tmp_path):
     folder = session(tmp_path)
     root = tmp_path / "out"
     names = {n: t for n, t in publish.plan(folder, root)}
     target = root / "2026-27 - WS" / "Digitalisierung und Programmierung"
-    assert names["edited.mp4"] == target / BASE / f"{BASE}.mp4"
-    assert names["edited.en.vtt"] == target / BASE / f"{BASE}.en.vtt"
-    assert names["clip-01.mp4"] == target / f"{BASE} - Einführung" / f"{BASE} - Einführung.mp4"
-    assert names["clip-02.de.vtt"] == target / f"{BASE} - Sortieren" / f"{BASE} - Sortieren.de.vtt"
-    assert names["summary.pdf"] == target / BASE / f"{BASE} - Zusammenfassung.pdf"   # with the long version
+    assert names["edited.mp4"] == target / BASE / "Video.mp4"
+    assert names["edited.en.vtt"] == target / BASE / "Video.en.vtt"
+    assert names["clip-01.mp4"] == target / INTRO / "Video.mp4"
+    assert names["clip-02.de.vtt"] == target / SORT / "Video.de.vtt"
+    assert names["summary.pdf"] == target / BASE / "Zusammenfassung.pdf"   # with the long version
     assert "clip-01.en.vtt" not in names                    # only subtitles that exist
 
 
-def test_title_card_wins_and_equal_clip_titles_get_a_number(tmp_path):
-    folder = session(tmp_path, clips=("Übung", "Übung"))
+def test_title_card_wins_and_equal_titles_get_a_number(tmp_path):
+    folder = session(tmp_path, clips=("Übung", "Übung", "Suchen und Sortieren"))
     files.write_json(folder / "edit.json", {"cards": {"title": {"title": "Suchen und Sortieren"}}})
-    names = [t.name for _, t in publish.plan(folder, tmp_path / "out")]
-    stem = "2026-11-04 - Digitalisierung und Programmierung - Suchen und Sortieren"
-    assert f"{stem} - Übung.mp4" in names and f"{stem} - Übung (2).mp4" in names
+    dirs = {t.parent.name for _, t in publish.plan(folder, tmp_path / "out")}
+    assert dirs == {"2026-11-04 - Suchen und Sortieren", "2026-11-04 - Übung", "2026-11-04 - Übung (2)",
+                    "2026-11-04 - Suchen und Sortieren (2)"}     # a clip named like the lecture too
+
+
+def test_a_long_title_is_cut_at_a_word(tmp_path):
+    folder = session(tmp_path, clips=("Unbeantwortbare Fragen, kausale Fehlschlüsse und warum Korrelation "
+                                      "allein noch keine Ursache belegt",))
+    dirs = [t.parent.name for n, t in publish.plan(folder, tmp_path / "out") if n == "clip-01.mp4"]
+    assert dirs == ["2026-11-04 - Unbeantwortbare Fragen, kausale Fehlschlüsse und warum Korrelation"]
+    assert len(dirs[0]) <= publish.FOLDER_LENGTH
 
 
 def test_publishing_moves_and_the_window_still_finds_everything(tmp_path):
@@ -68,10 +77,10 @@ def test_publishing_moves_and_the_window_still_finds_everything(tmp_path):
     root = tmp_path / "out"
     report = publish.run(folder, root)
     target = root / "2026-27 - WS" / "Digitalisierung und Programmierung"
-    assert not (folder / "edited.mp4").exists() and (target / BASE / f"{BASE}.mp4").exists()
+    assert not (folder / "edited.mp4").exists() and (target / BASE / "Video.mp4").exists()
     assert report["folder"] == str(target) and len(report["files"]) == 8
-    assert publish.locate(folder, "clip-02.mp4") == target / f"{BASE} - Sortieren" / f"{BASE} - Sortieren.mp4"
-    assert sorted(p.name for p in target.iterdir()) == [BASE, f"{BASE} - Einführung", f"{BASE} - Sortieren"]
+    assert publish.locate(folder, "clip-02.mp4") == target / SORT / "Video.mp4"
+    assert sorted(p.name for p in target.iterdir()) == [BASE, INTRO, SORT]
     assert publish.current(folder) and summary.current(folder)
 
 
@@ -82,11 +91,11 @@ def test_a_new_render_replaces_the_old_files_and_drops_lost_clips(tmp_path):
     session(tmp_path, signature="r2", clips=("Einführung",), with_summary=False)
     assert not publish.current(folder)
     gone = []
-    publish.run(folder, root, discard=lambda p: (gone.append(p.name), p.unlink()))
+    publish.run(folder, root, discard=lambda p: (gone.append(f"{p.parent.name}/{p.name}"), p.unlink()))
     target = root / "2026-27 - WS" / "Digitalisierung und Programmierung"
-    assert (target / BASE / f"{BASE}.mp4").read_text(encoding="utf-8") == "edited.mp4 r2"
-    assert f"{BASE} - Sortieren.mp4" in gone and f"{BASE} - Zusammenfassung.pdf" in gone
-    assert not (target / f"{BASE} - Sortieren").exists()               # its folder goes with it
+    assert (target / BASE / "Video.mp4").read_text(encoding="utf-8") == "edited.mp4 r2"
+    assert f"{SORT}/Video.mp4" in gone and f"{BASE}/Zusammenfassung.pdf" in gone
+    assert not (target / SORT).exists()                     # its folder goes with it
     assert publish.current(folder)
 
 
@@ -105,10 +114,10 @@ def test_a_foreign_file_at_the_target_is_never_overwritten(tmp_path):
     folder = session(tmp_path)
     target = tmp_path / "out" / "2026-27 - WS" / "Digitalisierung und Programmierung" / BASE
     target.mkdir(parents=True)
-    (target / f"{BASE}.mp4").write_text("mine", encoding="utf-8")
+    (target / "Video.mp4").write_text("mine", encoding="utf-8")
     with pytest.raises(FileExistsError):
         publish.run(folder, tmp_path / "out")
-    assert (target / f"{BASE}.mp4").read_text(encoding="utf-8") == "mine" and (folder / "edited.mp4").exists()
+    assert (target / "Video.mp4").read_text(encoding="utf-8") == "mine" and (folder / "edited.mp4").exists()
     assert not (folder / "publish.json").exists()
 
 
@@ -125,7 +134,7 @@ def test_rendering_again_into_the_folder_reopens_publishing(tmp_path):
     folder = session(tmp_path)
     publish.run(folder, tmp_path / "out")
     target = tmp_path / "out" / "2026-27 - WS" / "Digitalisierung und Programmierung"
-    (target / f"{BASE} - Sortieren" / f"{BASE} - Sortieren.mp4").unlink()   # deleted by hand
+    (target / SORT / "Video.mp4").unlink()                  # deleted by hand
     assert render.missing(folder) == ["clip-02.mp4"] and not publish.current(folder)
     (folder / "clip-02.mp4").write_text("clip-02.mp4 r1", encoding="utf-8")   # what "Neu rendern" brings back
     (folder / "edited.mp4").write_text("edited.mp4 r1", encoding="utf-8")
@@ -140,26 +149,26 @@ def test_files_published_flat_before_move_into_their_folders(tmp_path):
     target = root / "2026-27 - WS" / "Digitalisierung und Programmierung"
     target.mkdir(parents=True)
     old = {}
-    for name, t in publish.plan(folder, root):             # the layout before 2026-12-08
-        (folder / name).replace(target / t.name)
-        old[name] = str(target / t.name)
+    for name, _ in publish.plan(folder, root):             # the long names of before 2026-12-08, side by side
+        (folder / name).replace(target / f"2026-11-04 - Digitalisierung und Programmierung - {name}")
+        old[name] = str(target / f"2026-11-04 - Digitalisierung und Programmierung - {name}")
     files.write_json(folder / "publish.json", {"signature": "r1", "folder": str(target), "files": old})
     assert publish.current(folder)                         # published is published; nothing reopens
     publish.run(folder, root)
-    assert sorted(p.name for p in target.iterdir()) == [BASE, f"{BASE} - Einführung", f"{BASE} - Sortieren"]
-    assert publish.locate(folder, "summary.pdf") == target / BASE / f"{BASE} - Zusammenfassung.pdf"
+    assert sorted(p.name for p in target.iterdir()) == [BASE, INTRO, SORT]
+    assert publish.locate(folder, "summary.pdf") == target / BASE / "Zusammenfassung.pdf"
     assert publish.current(folder)
 
 
 def test_a_package_has_a_folder_for_each_video(tmp_path):
     folder = session(tmp_path)
     names = dict(publish.package_names(folder))
-    assert names["edited.mp4"] == f"{BASE}/{BASE}.mp4"
-    assert names["clip-01.de.vtt"] == f"{BASE} - Einführung/{BASE} - Einführung.de.vtt"
-    assert names["summary.pdf"] == f"{BASE}/{BASE} - Zusammenfassung.pdf"
+    assert names["edited.mp4"] == f"{BASE}/Video.mp4"
+    assert names["clip-01.de.vtt"] == f"{INTRO}/Video.de.vtt"
+    assert names["summary.pdf"] == f"{BASE}/Zusammenfassung.pdf"
     report = {"signature": "r1", "package": True, "folder": "",
-              "files": {n: packed.split("/")[1] for n, packed in names.items()}}
-    files.write_json(folder / "publish.json", report)      # a flat package of before 2026-12-08
+              "files": {n: f"2026-11-04 - Modul - {n}" for n in names}}
+    files.write_json(folder / "publish.json", report)      # a package with the names of before
     assert not publish.current(folder)                     # is packed again
     files.write_json(folder / "publish.json", {**report, "files": names})
     assert publish.current(folder)

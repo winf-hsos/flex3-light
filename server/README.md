@@ -32,7 +32,7 @@ Every request except registration carries `Authorization: Bearer <token>`. The t
 | `POST /library/session` | `{"ticket"}`: a page session of twelve hours, no token needed |
 | `POST /library/api/{call}` | `[arguments]`: an action of the page, by the names the app uses (`my_recordings.CALLS`), for the page session's lecturer and their recordings only |
 | `GET /library/media/{id}/{file}` | a video, its subtitles, the thumbnail or the summary of one's own recording, with range requests; the page session as `?s=` |
-| `GET /library/package/{id}` | the zip file of a published recording, with the names Opencast uploads get |
+| `GET /library/package/{id}` | the zip file of a published recording, a folder for each video |
 
 ### Lecturers, keys and devices
 
@@ -89,7 +89,7 @@ Since phase 4 (2026-11-09) the review runs on the server: the server serves the 
 
 Nobody types a password: the app asks for a one-time ticket with its device token and opens the page with it, in a frame of its window or in the default browser ("Im Browser öffnen"). The page trades the ticket for a page session of twelve hours, kept in memory (a restarted server only means a new ticket); a `<video>` sends no header, so media addresses carry the page session, never the device token. Deleting moves the session folder into `trash/` below the data folder, where it stays thirty days before it is deleted for good. Every recording is deleted twelve months after it was made, with everything made from it (`retention.py`, decision of 2026-12-02 for the data-protection procedure description); an upload that never became complete goes twelve months after its last part.
 
-Publishing moves nothing on the server. It packs the long version, the clips, the approved topic videos (with their subtitles, preview picture and a text file with title, description and chapters), all subtitles and the summary into a zip file (`packages/`) with the names Opencast uploads get, each video with its files in a folder of its own (since 2026-12-08); in the app's frame FLEX3 Light fetches it and unpacks it into its folder for uploads under `<term>\<module>`, as publishing on the computer did, while a browser downloads the zip file. Until FLEX3 talks to Opencast, the upload stays by hand. A package is open again when something belongs to the recording that it does not hold, or the other way round: a summary finished later, a topic video approved or dropped since.
+Publishing moves nothing on the server. It packs the long version, the clips, the approved topic videos (with their subtitles, preview picture and a text file with title, description and chapters), all subtitles and the summary into a zip file (`packages/`) each video in a folder named with date and title and its files with short names (since 2026-12-08, see docs/pipeline.md); in the app's frame FLEX3 Light fetches it and unpacks it into its folder for uploads under `<term>\<module>`, as publishing on the computer did, while a browser downloads the zip file. Until FLEX3 talks to Opencast, the upload stays by hand. A package is open again when something belongs to the recording that it does not hold, or the other way round: a summary finished later, a topic video approved or dropped since.
 
 ### Languages
 

@@ -165,14 +165,19 @@ Summary, a version in simple language, topic overview and quiz from `transcript.
 
 **Built first: a one-page summary as PDF, one page in German and one in English** (decision of the project lead, 2026-11-05; nothing more at this station for now). It follows every new render by itself (`pipeline/summary.py`): the language model gets the chapters of the edited video and what is said in each of them, taken from `edited.<language>.vtt`, so nothing that was cut reaches the summary. It returns both languages at once in a fixed structure: overview, five to seven key points, four to eight terms, notes on tasks and dates only if they were said, and the chapter titles. The prompt is `pipeline/prompts/summary.md`, the page layout `pipeline/templates/summary.typ`; Typst sets each page at the largest text size that fits on one A4 page. The footer marks the page as made automatically. Output: `summary.pdf` and `summary.json`, which records the render it belongs to. Approval before publication comes with the publish station.
 
-**Publishing, first part: the files move to the upload folder** (decision of the project lead, 2026-11-05). The Opencast upload is still manual, and Opencast wants file names that begin with the ISO date of the recording, followed by the module and the title, each separated by " - ". The button "Veröffentlichen" (`pipeline/publish.py`) moves, never copies, everything the last render made into `<Veröffentlichen>\<term>\<module>\`, by default next to the recordings in the archive and changeable in the settings:
+**Publishing, first part: the files move to the upload folder** (decision of the project lead, 2026-11-05). The Opencast upload is still manual, and Opencast titles begin with the ISO date of the recording, followed by the title. The button "Veröffentlichen" (`pipeline/publish.py`) moves, never copies, everything the last render made into `<Veröffentlichen>\<term>\<module>\`, by default next to the recordings in the archive and changeable in the settings:
 
-    2026-11-04 - Digitalisierung und Programmierung - Algorithmen        2026-11-04 - Digitalisierung und Programmierung - Algorithmen.mp4
-        2026-11-04 - Digitalisierung und Programmierung - Algorithmen.de.vtt
-        2026-11-04 - Digitalisierung und Programmierung - Algorithmen - Zusammenfassung.pdf
-    2026-11-04 - Digitalisierung und Programmierung - Algorithmen - <clip title>        2026-11-04 - Digitalisierung und Programmierung - Algorithmen - <clip title>.mp4   (and its .vtt)
+    2026-11-04 - Algorithmen\
+        Video.mp4
+        Video.de.vtt
+        Video (Untertitel EN).mp4
+        Zusammenfassung.pdf
+    2026-11-04 - <clip or topic title>\
+        Video.mp4
+        Video.de.vtt
+        Vorschaubild.jpg, Beschreibung.txt   (a topic video)
 
-Since 2026-12-08 every video has a folder of its own, named like the video, with its subtitles, the version with captions in the picture and, for a topic video, its preview picture and text; the summary lies with the long version. The files keep their full names, since Opencast takes the title from the name. A recording published flat before stays as it is until it is published again, which moves its files into the folders; a package on the server made before is packed again.
+Since 2026-12-08 every video has a folder of its own that carries its name: date and title for the long version, date and title of the clip or topic for the others, cut at a word after 80 characters. The files in it have short names. The first version of the folders, the same day, repeated the whole Opencast name "<date> - <module> - <title> - <topic>" in the folder and in each file; with the upload folder, term and module in front, paths grew past the 260 characters Windows allows, and Edge and Chrome cannot write such a file (they report it as not found). The module is the folder above and the Opencast series, so the names leave it out; the title for Opencast is the folder's name, and a topic video's Beschreibung.txt has its title and description. A recording published before stays as it is until it is published again, which moves its files into the folders; a package on the server made before is packed again.
 
 The title is the one on the title card, otherwise the topic of the recording. Characters Windows does not allow are dropped, a colon becomes a dash, and a " - " inside a part becomes " – ", so that the separators stay unambiguous; two clips with the same title get "(2)". The summary goes along only if it belongs to the same render. `publish.json` in the session folder records where each file went, so the window still plays the videos and opens the PDF from there. After a new render, or after a summary that was finished later, the station is open again; publishing once more replaces the old files and sends files that are no longer wanted, such as a clip that was dropped, to the recycle bin. A file at the target that FLEX3 Light did not put there is never overwritten; publishing then stops before anything moves.
 

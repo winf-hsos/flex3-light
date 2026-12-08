@@ -140,8 +140,8 @@ def test_the_languages_of_a_recording_from_the_settings_to_the_package(tmp_path)
     assert view["videos"][0]["burned"] == ["en"] and all(f["ready"] for f in view["videos"][0]["files"])
     # the package: subtitles as files and inside the video, the captioned version as a video of its own
     names = dict(publish.package_names(folder))
-    assert names["edited.en.vtt"].endswith("Signale.en.vtt")
-    assert names["edited.burned.en.mp4"].endswith("Signale (Untertitel EN).mp4")
+    assert names["edited.en.vtt"] == "2026-11-12 - Signale/Video.en.vtt"
+    assert names["edited.burned.en.mp4"] == "2026-11-12 - Signale/Video (Untertitel EN).mp4"
     assert names["edited.burned.en.mp4"].split("/")[0] == names["edited.mp4"].split("/")[0]   # beside its video
     publish.make_package(folder, tmp_path / "p.zip")
     with zipfile.ZipFile(tmp_path / "p.zip") as z:

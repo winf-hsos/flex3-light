@@ -1,19 +1,22 @@
 """Step "publish", first part: the finished files leave the session folder for the folder from
-which the lecturer uploads them, named the way Opencast uploads are named (decision of
-2026-11-05). Since 2026-12-08 each video has a folder of its own, named like the video, with
-everything that belongs to it; <video> stands for that name, <date> - <module> - <title> for the
-long version:
+which the lecturer uploads them (decision of 2026-11-05). Since 2026-12-08 each video has a folder of
+its own that carries the name, and the files in it have short names:
 
-  <root>\\<term>\\<module>\\<video>\\<video>.mp4                the video
-  <root>\\<term>\\<module>\\<video>\\<video>.<language>.vtt     its subtitles
-  <root>\\<term>\\<module>\\<video>\\<video>.jpg, .txt          picture and text of a topic video
+  <root>\\<term>\\<module>\\<date> - <title>\\Video.mp4           the long version
+                                                   Video.<language>.vtt  its subtitles
+                                                   Video (Untertitel EN).mp4
+                                                   Zusammenfassung.pdf
+  <root>\\<term>\\<module>\\<date> - <clip or topic>\\Video.mp4    each clip and topic video
+                                                   Video.<language>.vtt
+                                                   Vorschaubild.jpg, Beschreibung.txt (a topic video)
 
-where <video> is the long version, <long version> - <clip> for each clip and <long version> - <topic>
-for each topic video (products.py). The summary lies with the long version, as
-<long version> - Zusammenfassung.pdf. Since 2026-11-13 what languages.py made comes along: the
-subtitles of each video in more languages, named like those of the spoken language, and each video
-with captions in the picture as <video> (Untertitel EN).mp4 in the folder of that video. In a package
-the videos carry their subtitles as tracks too.
+The first version of the folders (also 2026-12-08) repeated the long Opencast name
+"<date> - <module> - <title> - <topic>" in the folder and in every file; with the folder for uploads,
+term and module in front, a path passed the 260 characters Windows allows, and Edge and Chrome
+cannot write such a file (they report it as not found). The module is the folder above, so the names
+leave it out, and a folder's name is cut to FOLDER_LENGTH characters. The title for Opencast is the
+folder's name; a topic video's Beschreibung.txt has title and description. What languages.py made
+(since 2026-11-13) lies with its video. In a package the videos carry their subtitles as tracks too.
 
 The files are moved, not copied. publish.json in the session folder records where each one
 went, so that the window still plays them and the next publication of a new render replaces
@@ -30,6 +33,7 @@ from typing import Callable
 from . import files
 
 SUMMARY_NAME = "Zusammenfassung"
+FOLDER_LENGTH = 80                                        # characters of a video's folder name at most
 _FORBIDDEN = re.compile(r'[<>"|?*\x00-\x1f]')
 
 
@@ -45,15 +49,29 @@ def _render_signature(folder: Path) -> str | None:
     return files.read_json(folder / "render.json").get("signature")
 
 
-def stem(folder: Path) -> str:
-    """'<date> - <module> - <title>' of a session folder."""
+def _parts(folder: Path) -> tuple[str, str, str]:
+    """(date, module, title) of a session folder, cleaned for file names."""
     meta = files.read_json(folder / "session.json")
     e = files.read_json(folder / "edit.json")
     date = (meta.get("recorded_at") or "")[:10] or folder.name[:10]
     module = meta.get("course_name") or folder.parent.name
     topic = folder.name.split(" - ", 1)[1] if " - " in folder.name else folder.name
     title = ((e.get("cards") or {}).get("title") or {}).get("title") or meta.get("topic") or topic
-    return " - ".join(clean(x) for x in (date, module, title) if clean(x))
+    return clean(date), clean(module), clean(title)
+
+
+def stem(folder: Path) -> str:
+    """'<date> - <module> - <title>' of a session folder: the name of its package."""
+    return " - ".join(x for x in _parts(Path(folder)) if x)
+
+
+def _folder_name(date: str, title: str) -> str:
+    """'<date> - <title>', the title cut at a word so the whole stays within FOLDER_LENGTH."""
+    room = FOLDER_LENGTH - len(date) - 3
+    if len(title) > room:
+        title = title[:room].rsplit(" ", 1)[0] if " " in title[:room] else title[:room]
+        title = title.rstrip(" .,;–-")
+    return " - ".join(x for x in (date, title) if x)
 
 
 def target_dir(folder: Path, root: Path) -> Path:
@@ -69,48 +87,52 @@ def plan(folder: Path, root: Path) -> list[tuple[str, Path]]:
     made = files.read_json(folder / "render.json")
     if not made:
         return []
-    out_dir, base = target_dir(folder, root), stem(folder)
+    out_dir = target_dir(folder, root)
+    date, _, title = _parts(folder)
+    base = _folder_name(date, title)                       # the long version's folder
     moves: list[tuple[str, Path]] = []
-    stems = {"edited": base}                              # video -> its name in the target, for languages.py
+    dirs = {"edited": base}                                # video -> its folder, for languages.py
     languages = []
     for name in made.get("files", []):
         m = re.fullmatch(r"edited(\.([a-z]{2})\.vtt|\.mp4)", name)
         if m:
-            moves.append((name, out_dir / base / f"{base}{m.group(1)}"))
+            moves.append((name, out_dir / base / f"Video{m.group(1)}"))
             if m.group(2):
                 languages.append(m.group(2))
-    used: set[str] = set()
-    for clip in files.read_json(folder / "clips.json").get("clips", []):
-        title = clean(clip.get("title", "")) or Path(clip["file"]).stem
-        name, k = title, 2
-        while name.lower() in used:                        # two clips with the same title
-            name, k = f"{title} ({k})", k + 1
+    used: set[str] = {base.lower()}
+
+    def own(wanted: str) -> str:
+        """A folder for a clip or topic video that no other video of the recording has."""
+        first = _folder_name(date, wanted)
+        name, k = first, 2
+        while name.lower() in used:                        # two videos with the same title
+            name, k = f"{first} ({k})", k + 1
         used.add(name.lower())
-        video = f"{base} - {name}"
-        moves.append((clip["file"], out_dir / video / f"{video}.mp4"))
+        return name
+
+    for clip in files.read_json(folder / "clips.json").get("clips", []):
+        video = own(clean(clip.get("title", "")) or Path(clip["file"]).stem)
+        moves.append((clip["file"], out_dir / video / "Video.mp4"))
         for lang in languages:
             vtt = f"{Path(clip['file']).stem}.{lang}.vtt"
             if locate(folder, vtt):
-                moves.append((vtt, out_dir / video / f"{video}.{lang}.vtt"))
+                moves.append((vtt, out_dir / video / f"Video.{lang}.vtt"))
     from . import products                                # it needs render, which needs this module
+    short = {".jpg": "Vorschaubild.jpg", ".txt": "Beschreibung.txt"}
     for video in products.finished(folder):              # the approved topic videos of this render
-        title = clean(video.get("title", "")) or video["name"]
-        name, k = title, 2
-        while name.lower() in used:
-            name, k = f"{title} ({k})", k + 1
-        used.add(name.lower())
-        stems[video["name"]] = own = f"{base} - {name}"
+        dirs[video["name"]] = here = own(clean(video.get("title", "")) or video["name"])
         for file in video.get("files", []):
-            moves.append((file, out_dir / own / f"{own}{file[len(video['name']):]}"))
+            suffix = file[len(video["name"]):]
+            moves.append((file, out_dir / here / short.get(suffix, f"Video{suffix}")))
     from . import languages
     for x in languages.finished(folder):                 # subtitles in more languages, captions in the picture
-        if x["video"] in stems:
-            target = f"{stems[x['video']]}.{x['language']}.vtt" if x["kind"] == "vtt" else \
-                f"{stems[x['video']]} (Untertitel {x['language'].upper()}).mp4"
-            moves.append((x["file"], out_dir / stems[x["video"]] / target))
+        if x["video"] in dirs:
+            target = f"Video.{x['language']}.vtt" if x["kind"] == "vtt" else \
+                f"Video (Untertitel {x['language'].upper()}).mp4"
+            moves.append((x["file"], out_dir / dirs[x["video"]] / target))
     s = files.read_json(folder / "summary.json")
     if s.get("signature") and s.get("signature") == made.get("signature") and locate(folder, "summary.pdf"):
-        moves.append(("summary.pdf", out_dir / base / f"{base} - {SUMMARY_NAME}.pdf"))
+        moves.append(("summary.pdf", out_dir / base / f"{SUMMARY_NAME}.pdf"))
     return moves
 
 
@@ -215,7 +237,7 @@ def _drop_if_empty(directory: Path, out_dir: Path) -> None:
 # file with the names above and uploads them to Opencast by hand, until FLEX3 talks to
 # Opencast itself (plan of 2026-11-06, phase 4). publish.json then says "package": true and
 # lists the names in the package instead of where files went. Like the upload folder, the package
-# has a folder for each video (since 2026-12-08), so a name in it is "<video>/<file>".
+# has a folder for each video (since 2026-12-08), so a name in it is "<date> - <title>/Video.mp4".
 
 def package_names(folder: Path) -> list[tuple[str, str]]:
     """(file in the session folder, its name in the package) for everything plan() would move."""

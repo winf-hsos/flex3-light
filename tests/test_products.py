@@ -103,9 +103,10 @@ def test_a_topic_video_is_cut_from_the_long_version_with_cards_of_its_own(tmp_pa
     assert not products.due(folder) and len(products.finished(folder)) == 2
 
     names = dict(publish.package_names(folder))
-    assert names["topic-01.mp4"] == "2026-11-12 - Modul - Signale - Abtastung/2026-11-12 - Modul - Signale - Abtastung.mp4"
-    assert names["topic-02.de.vtt"] == ("2026-11-12 - Modul - Signale - Mitte bis Schluss/"
-                                        "2026-11-12 - Modul - Signale - Mitte bis Schluss.de.vtt")
+    assert names["topic-01.mp4"] == "2026-11-12 - Abtastung/Video.mp4"
+    assert names["topic-01.jpg"] == "2026-11-12 - Abtastung/Vorschaubild.jpg"
+    assert names["topic-01.txt"] == "2026-11-12 - Abtastung/Beschreibung.txt"
+    assert names["topic-02.de.vtt"] == "2026-11-12 - Mitte bis Schluss/Video.de.vtt"
     publish.make_package(folder, tmp_path / "p.zip")
     assert publish.current(folder)
 
