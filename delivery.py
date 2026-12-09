@@ -278,6 +278,8 @@ class Delivery:
         self.log_source: Callable[[], list[tuple[str, bytes]]] | None = None
         self.logs_due = True
         self.incompatible = False       # the server does not take raw minutes (_check_server)
+        # whether the local copy goes to the recycle bin as soon as the server has confirmed it (a setting)
+        self.delete_after_upload: Callable[[], bool] = lambda: False
         self.checked_at = 0.0
 
     def start(self, still_recording: Path | None = None) -> "Delivery":
@@ -375,6 +377,7 @@ class Delivery:
                     "incompatible": bool(s.data["deliver"] and s.data.get("mode") is None and self.incompatible),
                     "screen": s.data["archive"]["screen"], "module": s.data["module"],
                     "session_folder": s.data["archive"].get("session_folder"),
+                    "recycled": bool(s.data["archive"].get("recycled")),
                     "alttab": len(s.data["alttab"]) if s.data["hide_alttab"] else 0}
 
     # ---------------------------------------------------------- threads
@@ -723,6 +726,14 @@ class Delivery:
             sv["completed"] = True
             s.save()
         if s.data["archive"].get("session_folder"):
-            mark_confirmed(Path(s.data["archive"]["session_folder"]), self.client.url)
+            local = Path(s.data["archive"]["session_folder"])
+            mark_confirmed(local, self.client.url)
+            if self.delete_after_upload():
+                try:
+                    recycle(local)                 # the server holds it now; nothing is lost
+                    with s.lock:
+                        s.data["archive"]["recycled"] = True
+                except OSError:
+                    pass                           # the app's tidying tries again within the hour
         self._finish(s)
         return True

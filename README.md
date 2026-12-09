@@ -70,7 +70,7 @@ With a server connected (one from 2026-12-08 on), your computer does not split a
     activity.json   as above
 ```
 
-The recording is filed within seconds of stopping, even after three hours, because each finished minute is handled in the background while the lecture goes on. With a server connected, each minute is also uploaded right away; when the network is gone, uploading continues once it is back, also after a restart. Seven days after the server has confirmed a recording completely, the app moves the local folder to the recycle bin. A recording the server never confirmed stays, and without a server nothing is removed.
+The recording is filed within seconds of stopping, even after three hours, because each finished minute is handled in the background while the lecture goes on. With a server connected, each minute is also uploaded right away; when the network is gone, uploading continues once it is back, also after a restart. Seven days after the server has confirmed a recording completely, the app moves the local folder to the recycle bin. With **Einstellungen**, **Ablage**, **Nach der Übertragung löschen** it does so as soon as the server has confirmed it. A recording the server never confirmed stays, and without a server nothing is removed.
 
 ## After the recording
 

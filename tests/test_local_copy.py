@@ -40,3 +40,21 @@ def test_a_folder_without_session_is_never_confirmed(tmp_path):
     folder.mkdir(parents=True)
     delivery.mark_confirmed(folder, "http://127.0.0.1:8765")
     assert not (folder / delivery.CONFIRMED).exists()
+
+
+def test_with_the_setting_a_confirmed_copy_goes_at_once(tmp_path, monkeypatch):
+    import types
+    import core
+    archive = tmp_path / "archive"
+    confirmed, fresh = filed(archive, "2026-12-09 - a"), filed(archive, "2026-12-09 - b")
+    delivery.mark_confirmed(confirmed, "https://flex3.example.org")
+    gone = []
+    monkeypatch.setattr(core, "recycle", gone.append)
+    c = core.Core.__new__(core.Core)
+    c.archive, c.delivery = archive, types.SimpleNamespace(client=None)
+    c.options = {"delete_after_upload": False}
+    c._tidy_once()
+    assert gone == []                                     # seven days by default
+    c.options["delete_after_upload"] = True
+    c._tidy_once()
+    assert gone == [confirmed]                            # never one the server has not confirmed

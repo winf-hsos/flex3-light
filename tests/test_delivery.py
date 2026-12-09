@@ -301,3 +301,21 @@ def test_a_recording_starts_unreleased():
     meta = delivery.session_metadata("s1", {"name": "DuP", "publication": True}, "", started, {}, user)
     assert meta["consent"] == {"recording": True, "publication": False, "voice_clone": False}
     assert meta["consent_source"] == "register"
+
+
+def test_the_local_copy_can_go_right_after_the_server_confirmed(tmp_path, server, segments, monkeypatch):
+    """With "Nach der Übertragung löschen" (2026-12-09) the archive folder goes to the recycle bin at once."""
+    import shutil
+    url, data = server
+    recycled = []
+    monkeypatch.setattr(delivery, "recycle", lambda p: (recycled.append(p), shutil.rmtree(p)))
+    d = delivery.Delivery(tmp_path / "raw", ServerClient(url, TOKEN)).start()
+    d.delete_after_upload = lambda: True
+    s = begin(d, tmp_path / "archive", camera=False)
+    put(s, segments[0])
+    d.stop(s, save=True)
+    wait_for(lambda: s.data["state"] == "done")
+    local = tmp_path / "archive" / f"{s.id[:10]} - Schleifen"
+    assert recycled == [local] and not local.exists()
+    assert d.summary(s)["recycled"] and d.summary(s)["completed"]
+    assert (data / "sessions" / s.id / "recording.mp4").exists()     # the server holds it

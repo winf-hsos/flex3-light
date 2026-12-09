@@ -219,7 +219,10 @@ class Core:
         self.options = {"hide_taskbar": self.settings.get("hide_taskbar", True),
                         "hide_alttab": self.settings.get("hide_alttab", True),
                         "desktop_audio": self.settings.get("desktop_audio", True),   # the computer's sound
-                        "update_check": self.settings.get("update_check", True)}     # ask GitHub at start (updates.py)
+                        "update_check": self.settings.get("update_check", True),     # ask GitHub at start (updates.py)
+                        # the local copy to the recycle bin as soon as the server has confirmed it, instead of
+                        # KEEP_DAYS days later (Nicolas, 2026-12-09)
+                        "delete_after_upload": self.settings.get("delete_after_upload", False)}
         self.session = None                       # delivery.Session while recording
         self.offset: float | None = None          # wall clock minus recording time
         self.alttab_start: float | None = None
@@ -246,6 +249,7 @@ class Core:
         _forget_test_server(self.settings)
         self.delivery = Delivery(self.raw_dir, server_client(self.settings), self.profile)
         self.delivery.log_source = app_logs.collect
+        self.delivery.delete_after_upload = lambda: self.options["delete_after_upload"]
         self.about = {"url": "", "name": "", "version": "", "at": 0.0}   # what the server in use says of itself
         self._asking_about = False
         self.start_step = "Wird vorbereitet …"     # what connect() does now, for the window while it starts
@@ -389,9 +393,12 @@ class Core:
             self.apply_devices()
 
     def set_option(self, name: str, value: bool) -> None:
-        if self.session is None and name in self.options:
+        # the devices of a running recording never change; where its copy goes may
+        if name in self.options and (self.session is None or name == "delete_after_upload"):
             self.options[name] = bool(value)
             self.apply_devices() if name in ("hide_taskbar", "desktop_audio") else self.save()
+            if name == "delete_after_upload" and value:   # what the server confirmed before goes now, not in an hour
+                threading.Thread(target=self._tidy_once, daemon=True, name="tidy-now").start()
 
     def set_text(self, module: str, topic: str) -> None:
         if self.session is None:
@@ -690,23 +697,28 @@ class Core:
     def _tidy(self) -> None:
         """Once an hour: note which filed recordings the server has confirmed, and move the local
         copy of those confirmed more than KEEP_DAYS days ago to the recycle bin (decision of
-        2026-11-09). A recording the server never confirmed stays."""
+        2026-11-09), or all of them with "delete_after_upload" (2026-12-09). A recording the server never
+        confirmed stays."""
         while True:
-            try:
-                client = self.delivery.client
-                if client is not None:
-                    for folder in delivery_mod.unconfirmed(self.archive):
-                        sid = json.loads((folder / "session.json").read_text(encoding="utf-8")).get("session_id", "")
-                        try:
-                            if sid and client.status(sid).get("state") == "complete":
-                                delivery_mod.mark_confirmed(folder, client.url)
-                        except (server_api.ServerError, OSError):
-                            break                          # offline: next hour
-                for folder in delivery_mod.expired(self.archive):
-                    recycle(folder)
-            except Exception:                              # never stop the app over tidying up
-                pass
+            self._tidy_once()
             time.sleep(3600)
+
+    def _tidy_once(self) -> None:
+        try:
+            client = self.delivery.client
+            if client is not None:
+                for folder in delivery_mod.unconfirmed(self.archive):
+                    sid = json.loads((folder / "session.json").read_text(encoding="utf-8")).get("session_id", "")
+                    try:
+                        if sid and client.status(sid).get("state") == "complete":
+                            delivery_mod.mark_confirmed(folder, client.url)
+                    except (server_api.ServerError, OSError):
+                        break                              # offline: next hour
+            days = 0 if self.options["delete_after_upload"] else delivery_mod.KEEP_DAYS
+            for folder in delivery_mod.expired(self.archive, days):
+                recycle(folder)
+        except Exception:                                  # never stop the app over tidying up
+            pass
 
     # ---------------------------------------------------------- after a recording
 
@@ -775,6 +787,8 @@ class Core:
         if not info["deliver"]:
             return text, "ok"
         if info["completed"]:
+            if info.get("recycled"):
+                return f"{info['module']} an den Server übertragen · die Kopie auf diesem Rechner liegt im Papierkorb", "ok"
             return text + " · an den Server übertragen", "ok"
         if info.get("incompatible"):
             return text + " · der Server ist nicht kompatibel, die Übertragung folgt nach seinem Update", "error"
@@ -794,7 +808,7 @@ class Core:
         return {"recording": self.session is not None, "asking": self.asking, "paused": self.obs_state["paused"],
                 "time": self.obs_state["time"], "level": round(db, 1), "splitting": splitting,
                 "progress": round(progress, 3), "message": message, "message_kind": kind,
-                "has_result": bool(info and info["screen"]), "hotkey_errors": list(self.keys.failed),
+                "has_result": bool(info and info["screen"] and not info.get("recycled")), "hotkey_errors": list(self.keys.failed),
                 "private": self.private_start is not None,
                 "connection": self.delivery.connection(), "profile_status": self.profile.status,
                 "profile_pending": self.profile.dirty() and self.delivery.connection() != "local",

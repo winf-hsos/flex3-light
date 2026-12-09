@@ -858,6 +858,15 @@
               <span>Aufnahmen</span><span class="path" id="archive_dir"></span><button class="link" onclick="pickFolder('archive_dir')">Ändern</button>
               <span>Rohdateien</span><span class="path" id="raw_dir"></span><button class="link" onclick="pickFolder('raw_dir')">Ändern</button>
             </div>
+            <label class="toggle"><input type="checkbox" id="delete_after_upload" onchange="setOption(this)"><span class="knob"></span><span><b>Nach der Übertragung löschen</b><small>Sobald der Server eine Aufnahme vollständig bestätigt hat, kommt die Kopie auf diesem Rechner in den Papierkorb. Ausgeschaltet bleibt sie danach noch sieben Tage liegen. Ohne Server wird nie etwas gelöscht.</small></span></label>
+          </div>
+        </div>
+        <div class="settings-col">
+          <div class="panel section app-only" id="serverPanel">
+            <div class="panel-head"><h2>Server</h2><span class="key-state" id="serverState"></span></div>
+            <div class="section-note" id="serverNote"></div>
+            <div class="key-edit" id="serverConnect"><div class="field"><input type="text" id="serverCode" autocomplete="off" spellcheck="false" placeholder="FLX3-…@https://…"></div><button class="btn primary" id="serverButton" onclick="connectServer()">Verbinden</button></div>
+            <div class="key-actions"><button class="link" id="serverAdd" onclick="showServerCode()">Mit neuem Code verbinden</button><button class="link danger" id="serverDisconnect" onclick="disconnectServer()">Trennen</button><span class="hint" id="serverMsg"></span></div>
           </div>
           <div class="panel section app-only">
             <div class="panel-head"><h2>Module, Schnitt und Videos</h2></div>
@@ -869,14 +878,6 @@
             <div class="version-row"><span>FLEX3 Light <b id="appVersion"></b></span><span class="hint" id="updateResult"></span></div>
             <label class="toggle"><input type="checkbox" id="update_check" onchange="setOption(this)"><span class="knob"></span><span><b>Beim Start nach neuen Fassungen suchen</b><small>Fragt GitHub höchstens alle sechs Stunden, ob es eine neue Fassung gibt. Dabei wird nichts über dich oder deine Aufnahmen gesendet.</small></span></label>
             <div class="key-actions"><button class="link" id="updateCheckNow" onclick="checkUpdateNow()">Jetzt prüfen</button><button class="link" id="updateOpen" onclick="openUpdate()">Neue Fassung ansehen</button></div>
-          </div>
-        </div>
-        <div class="settings-col">
-          <div class="panel section app-only" id="serverPanel">
-            <div class="panel-head"><h2>Server</h2><span class="key-state" id="serverState"></span></div>
-            <div class="section-note" id="serverNote"></div>
-            <div class="key-edit" id="serverConnect"><div class="field"><input type="text" id="serverCode" autocomplete="off" spellcheck="false" placeholder="FLX3-…@https://…"></div><button class="btn primary" id="serverButton" onclick="connectServer()">Verbinden</button></div>
-            <div class="key-actions"><button class="link" id="serverAdd" onclick="showServerCode()">Mit neuem Code verbinden</button><button class="link danger" id="serverDisconnect" onclick="disconnectServer()">Trennen</button><span class="hint" id="serverMsg"></span></div>
           </div>
           <div class="panel section server-only">
             <div class="panel-head"><h2>Aussehen der Videos</h2><span class="hint" id="styleMsg"></span></div>
