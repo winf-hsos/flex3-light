@@ -1821,17 +1821,26 @@
     }
     const foot = el("div", "cut-foot");
     const intoFolder = window.top !== window || UNPACKS;        // the old app's frame, or a browser that can
-    const change = () => UNPACKS ? [button("link", "Ordner zum Hochladen wählen", chooseUploadFolder)] : [];
+    const change = () => UNPACKS ? [button("link", "Speicherort ändern", chooseUploadFolder)] : [];
+    // where the files go, above the buttons: the folder the browser keeps, below it term and module
+    const where = () => {
+      if (!UNPACKS || !plan) return;
+      const w = el("p", "hint"); w.id = "publishWhere"; w.dataset.below = `${plan.term}\\${plan.module}`;
+      box.appendChild(w); showWhere();
+    };
     if (SERVER && st === "done") {
-      note.textContent = `Am ${fmtDate(p.published)} heruntergeladen` + (intoFolder ? ", in deinen Ordner zum Hochladen." : " als Paket.")
+      note.textContent = `Am ${fmtDate(p.published)} heruntergeladen` + (intoFolder ? ", an deinen Speicherort." : " als Paket.")
         + " Damit ist die Aufnahme zum Veröffentlichen im Kurs freigegeben.";
       box.appendChild(list(Object.values(p.files || {}).sort()));
+      where();
       foot.append(button("btn primary", "Erneut herunterladen", () => publishOnServer(false)), ...change());
     } else if (SERVER) {
       note.textContent = (p.signature ? "Das Video wurde seit dem letzten Herunterladen neu gerendert. " : "")
-        + (!plan ? "…" : intoFolder ? `Diese Dateien kommen in deinen Ordner zum Hochladen, unter ${plan.term}\\${plan.module}:`
+        + (!plan ? "…" : UNPACKS ? "Diese Dateien kommen an deinen Speicherort:"
+                       : intoFolder ? `Diese Dateien kommen an deinen Speicherort, unter ${plan.term}\\${plan.module}:`
                                     : `Diese Dateien kommen in die Datei ${plan.name}:`);
       if (plan) box.appendChild(list(plan.files));
+      where();
       if (d.content && !d.content.current)
         box.appendChild(el("p", "hint", "Die Zusammenfassung ist noch nicht fertig. Sie kommt dazu, wenn du danach erneut herunterlädst."));
       box.appendChild(el("p", "hint", "Mit dem Herunterladen gibst du diese Aufnahme zum Veröffentlichen im Kurs frei. "
@@ -1900,8 +1909,17 @@
   }
   async function chooseUploadFolder() {
     const h = $("publishHint");
-    try { const dir = await uploadFolder(true); h.className = "hint"; h.textContent = `Ordner zum Hochladen: ${dir.name}`; }
+    try { await uploadFolder(true); h.className = "hint"; h.textContent = ""; showWhere(); }
     catch (e) { if (e.name !== "AbortError") { h.className = "hint error"; h.textContent = e.message; } }
+  }
+  // the browser tells the page only the chosen folder's name, never its whole path
+  async function showWhere() {
+    const w = $("publishWhere");
+    if (!w) return;
+    let dir = null;
+    try { dir = await handles("readonly", s => s.get("upload")); } catch (e) { }
+    w.textContent = dir ? `Speichert in: ${dir.name}\\${w.dataset.below}`
+                        : "Beim ersten Herunterladen fragt der Browser, in welchem Ordner er speichern soll.";
   }
   async function unpackPackage(id, root, progress) {
     const plan = await api().publish_plan(id);
@@ -1922,10 +1940,10 @@
         // Edge and Chrome report a path longer than Windows allows (260 characters) as not found
         if (e.name !== "NotFoundError") throw e;
         throw new Error(`${name.replaceAll("/", "\\")} ließ sich nicht anlegen, wahrscheinlich ist der Pfad für Windows zu lang. `
-                        + `Wähle einen Ordner zum Hochladen weiter oben, etwa direkt unter C:\\, und lade erneut herunter.`);
+                        + `Wähle mit „Speicherort ändern“ einen Ordner nah am Laufwerk, etwa direkt unter C:\\, und lade erneut herunter.`);
       }
     }
-    return `Entpackt in deinen Ordner zum Hochladen: ${root.name}\\${plan.term}\\${plan.module}`;
+    return `Gespeichert in: ${root.name}\\${plan.term}\\${plan.module}`;
   }
   function fetchPackage(id) {
     if (window.top === window) {
