@@ -119,15 +119,6 @@ class Api:
     def identify_screen(self):
         return self._core.identify_screen()
 
-    def set_api_key(self, service, secret):
-        return self._core.set_api_key(service, secret)
-
-    def delete_api_key(self, service):
-        self._core.delete_api_key(service)
-
-    def check_api_key(self, service):
-        return self._core.check_api_key(service)
-
     def save_module(self, entry):
         return self._core.save_module(entry or {})
 
@@ -166,9 +157,6 @@ class Api:
 
     def disconnect_server(self):
         return self._core.disconnect_server()
-
-    def use_server(self, kind):
-        return self._core.use_server(str(kind))
 
     def await_server(self):
         return self._core.await_server()

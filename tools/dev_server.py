@@ -14,15 +14,13 @@ Data lives in %LOCALAPPDATA%\\flex3-light-devserver, outside any cloud-synced fo
 sessions/ holds the finished session folders, profiles/ the module lists, accounts.sqlite
 lecturers and devices. A tokens.json from before 2026-11-06 keeps working.
 
-The pipeline on this server uses the keys for the AI services that FLEX3 Light keeps in the
-Windows Credential Manager of this computer ("FLEX3 Light/openai" and so on), standing in for
-the project's keys a real server gets from FLEX3_LIGHT_SERVER_SECRETS. They are read when a
-step needs them and never printed. What starts by itself follows the lecturer's profile
-("Nach der Aufnahme").
-
-Since phase 5 (2026-11-09) FLEX3 Light starts this server itself when its connection points
-to this computer and nothing answers (local_server.py), with --idle-exit, and writes its
-output to server.log in the data folder.
+The pipeline on this server uses the keys for the AI services in the Windows Credential Manager
+of this computer ("FLEX3 Light/openai" and so on), standing in for the project's keys a real
+server gets from FLEX3_LIGHT_SERVER_SECRETS. They are read when a step needs them and never
+printed. Until 2026-12-09 the app's settings had a section to store them; since then FLEX3 Light
+knows nothing of a server on this computer (Nicolas), so this is a tool for developers only:
+started by hand, connected to like any server with a code from --invite. What starts by itself
+follows the lecturer's profile ("Nach der Aufnahme").
 
 To try the offline mode, stop the server: the app keeps recordings and module changes
 locally and delivers them when the server runs again.

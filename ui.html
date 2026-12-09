@@ -875,32 +875,12 @@
           <div class="panel section app-only" id="serverPanel">
             <div class="panel-head"><h2>Server</h2><span class="key-state" id="serverState"></span></div>
             <div class="section-note" id="serverNote"></div>
-            <div class="setting-row" id="serverPick"><span>Verbindung</span><select id="serverChoice" onchange="useServer(this.value)"></select></div>
             <div class="key-edit" id="serverConnect"><div class="field"><input type="text" id="serverCode" autocomplete="off" spellcheck="false" placeholder="FLX3-…@https://…"></div><button class="btn primary" id="serverButton" onclick="connectServer()">Verbinden</button></div>
             <div class="key-actions"><button class="link" id="serverAdd" onclick="showServerCode()">Mit neuem Code verbinden</button><button class="link danger" id="serverDisconnect" onclick="disconnectServer()">Trennen</button><span class="hint" id="serverMsg"></span></div>
           </div>
           <div class="panel section server-only">
             <div class="panel-head"><h2>Aussehen der Videos</h2><span class="hint" id="styleMsg"></span></div>
             <div id="styleBody" class="cut-group"></div>
-          </div>
-          <div class="panel section app-only">
-            <div class="panel-head"><h2>KI-Dienste</h2></div>
-            <div class="section-note">Nur für den Testserver auf diesem Rechner, der damit transkribiert und schneidet; ein Server im Netz hat eigene Schlüssel. Diese liegen in der Windows-Anmeldeinformationsverwaltung und werden hier nie wieder angezeigt.</div>
-            <div class="key-row">
-              <div class="key-head"><b>AssemblyAI</b><span class="key-use">Transkription und Untertitel</span><span class="key-state" id="state_assemblyai"></span></div>
-              <div class="key-edit"><div class="field"><input type="password" id="key_assemblyai" autocomplete="off" spellcheck="false"></div><button class="btn primary" onclick="saveKey('assemblyai')">Speichern</button></div>
-              <div class="key-actions"><button class="link" id="chk_assemblyai" onclick="checkKey('assemblyai')">Prüfen</button><button class="link danger" id="del_assemblyai" onclick="deleteKey('assemblyai', 'AssemblyAI')">Entfernen</button><span class="hint" id="msg_assemblyai"></span></div>
-            </div>
-            <div class="key-row">
-              <div class="key-head"><b>OpenAI</b><span class="key-use">Texte, Transkription als Rückfall</span><span class="key-state" id="state_openai"></span></div>
-              <div class="key-edit"><div class="field"><input type="password" id="key_openai" autocomplete="off" spellcheck="false"></div><button class="btn primary" onclick="saveKey('openai')">Speichern</button></div>
-              <div class="key-actions"><button class="link" id="chk_openai" onclick="checkKey('openai')">Prüfen</button><button class="link danger" id="del_openai" onclick="deleteKey('openai', 'OpenAI')">Entfernen</button><span class="hint" id="msg_openai"></span></div>
-            </div>
-            <div class="key-row">
-              <div class="key-head"><b>ElevenLabs</b><span class="key-use">Musik, Vertonung</span><span class="key-state" id="state_elevenlabs"></span></div>
-              <div class="key-edit"><div class="field"><input type="password" id="key_elevenlabs" autocomplete="off" spellcheck="false"></div><button class="btn primary" onclick="saveKey('elevenlabs')">Speichern</button></div>
-              <div class="key-actions"><button class="link" id="chk_elevenlabs" onclick="checkKey('elevenlabs')">Prüfen</button><button class="link danger" id="del_elevenlabs" onclick="deleteKey('elevenlabs', 'ElevenLabs')">Entfernen</button><span class="hint" id="msg_elevenlabs"></span></div>
-            </div>
           </div>
         </div>
       </div>
@@ -999,7 +979,7 @@
     record: ["Neue Aufnahme", "Modul wählen, Bild und Ton prüfen, aufnehmen."],
     library: ["Meine Aufnahmen", "Was du aufgenommen hast, und wie weit es auf dem Weg zur Veröffentlichung ist."],
     modules: ["Module", "Deine Lehrveranstaltungen, auf allen deinen Geräten gleich."],
-    settings: ["Einstellungen", "Aufnahme, Ablage und KI-Dienste."]};
+    settings: ["Einstellungen", "Aufnahme, Ablage, Server und Programm."]};
   if (SERVER) {
     PAGES.library[1] = "Deine Aufnahmen auf dem FLEX3-Server, und wie weit sie auf dem Weg zur Veröffentlichung sind.";
     PAGES.settings[1] = "Was nach der Aufnahme geschieht, wie geschnitten wird und wie die Videos aussehen.";
@@ -1199,7 +1179,6 @@
     for (const k of ["archive_dir", "raw_dir"]) { $(k).textContent = d[k]; $(k).title = d[k]; }
     previewUrl = d.preview_url || "";
     mediaBase = d.media_base || "";
-    fillKeys(d.api_keys);
     updatePreview();
     updateReady();
   }
@@ -2980,7 +2959,7 @@
     }
     const made = cutSettings.sounds || [];
     $("soundState").textContent = made.length >= 3 ? "Kurze Klänge, mit ElevenLabs erzeugt und bereit."
-      : "Die Klänge entstehen einmalig mit dem ElevenLabs-Schlüssel (KI-Dienste), beim ersten Rendern.";
+      : "Die Klänge entstehen einmalig mit ElevenLabs, beim ersten Rendern.";
     const kinds = $("cutKinds"); kinds.innerHTML = "";
     const off = cutSettings.kinds_off || [];
     for (const [kind, name] of Object.entries(CUT_KINDS)) {
@@ -3164,36 +3143,24 @@
     renderModules();
   }
 
-  // ---------------------------------------------------------------- settings: keys of the AI services
-  const SERVICES = ["openai", "elevenlabs", "assemblyai"];
   // ---------------------------------------------------------------- connection to the server
-  // Two connections since 2026-11-25: the server on the workstation and a test server on this computer.
+  // One connection (2026-12-09); the test server on this computer that came with a second one is gone.
   function fillServer(sv) {
-    const on = !!(sv && sv.url), stored = (sv && sv.servers) || [];
+    const on = !!(sv && sv.url);
     $("serverState").textContent = on ? (CONNECTION[sv.connection] || [""])[0] : "nicht verbunden";
     $("serverState").className = "key-state" + (on && sv.connection === "online" ? " ok" : "");
     $("serverNote").textContent = on
       ? `${sv.name ? sv.name + ", " : ""}${sv.url}${sv.version ? ", Version " + sv.version : ""}, als ${sv.user_name || "…"} `
         + `auf dem Gerät ${sv.device_id}. Aufnahmen gehen an diesen Server; Module, Schnitt und „Nach der Aufnahme“ `
         + "liegen in deinem Profil dort, du änderst sie im Browser, und sie gelten auf allen deinen Rechnern."
-      : stored.length
-        ? "Gerade bleibt alles auf diesem Rechner. Wähle eine Verbindung, damit neue Aufnahmen an einen Server gehen."
-        : "Mit dem Verbindungscode vom Server meldest du diesen Rechner an. Bis dahin bleibt alles auf diesem Rechner.";
-    const choice = $("serverChoice");
-    choice.replaceChildren();
-    if (!on) choice.append(new Option("keine, nur auf diesem Rechner", ""));
-    for (const c of stored) choice.append(new Option(`${c.label}: ${c.url.replace(/^https?:\/\//, "")}`, c.kind));
-    choice.value = on ? sv.active : "";
-    $("serverPick").style.display = stored.length > 1 || (stored.length && !on) ? "" : "none";
-    $("serverConnect").style.display = on && stored.length ? "none" : "";
+      : "Mit dem Verbindungscode vom Server meldest du diesen Rechner an. Bis dahin bleibt alles auf diesem Rechner.";
+    $("serverConnect").style.display = on ? "none" : "";
     $("serverAdd").style.display = on ? "" : "none";       // a new code needs no Trennen first
     $("serverDisconnect").style.display = on ? "" : "none";
   }
   function showServerCode() {
     $("serverConnect").style.display = ""; $("serverAdd").style.display = "none"; $("serverCode").focus();
-    // a code fills the slot its address belongs to, so it may take the place of a connection there
-    serverMessage("Ein Code für einen Server ersetzt die bisherige Server-Verbindung, ein Code für diesen Rechner den Testserver. "
-                  + "Aufnahmen auf dem bisherigen Server bleiben dort.");
+    serverMessage("Ein neuer Code ersetzt die bisherige Verbindung. Aufnahmen auf dem bisherigen Server bleiben dort.");
   }
   // while the connection changes the whole window waits, until the new server answers and its profile
   // is here; the page "Meine Aufnahmen" of the last server goes at once, so it is never seen again
@@ -3207,16 +3174,6 @@
       const d = await api().data();
       fillServer(d.server); fillServerCard(d.server);
     }
-  }
-  async function useServer(kind) {
-    if (!kind) return;
-    const label = $("serverChoice").selectedOptions[0].textContent;
-    await whileConnecting(`Zu ${label}. Gleich siehst du die Aufnahmen und Module dieses Servers.`, async () => {
-      const error = await api().use_server(kind);
-      if (error) { serverMessage(error, "error"); return; }
-      const late = await api().await_server();
-      serverMessage(late || "Gewechselt.", late ? "error" : "ok");
-    });
   }
   function serverMessage(text, kind) { const m = $("serverMsg"); m.textContent = text; m.className = "hint " + (kind || ""); }
   async function connectServer() {
@@ -3234,44 +3191,13 @@
   async function disconnectServer() {
     if (!await ask({title: "Vom Server trennen?", confirm: "Trennen", danger: true,
                     text: "Neue Aufnahmen und Änderungen an den Modulen bleiben dann auf diesem Rechner. Der Server behält, "
-                          + "was er schon hat. Zum erneuten Verbinden brauchst du einen neuen Verbindungscode; "
-                          + "eine zweite Verbindung bleibt bestehen und lässt sich wieder wählen."})) return;
+                          + "was er schon hat. Zum erneuten Verbinden brauchst du einen neuen Verbindungscode."})) return;
     const error = await api().disconnect_server();
     serverMessage(error || "Getrennt.", error ? "error" : "");
     const d = await api().data();
     fillServer(d.server); fillServerCard(d.server);
   }
 
-  function fillKeys(keys) {
-    for (const s of SERVICES) {
-      const stored = !!(keys && keys[s]);
-      $("state_" + s).textContent = stored ? "hinterlegt" : "nicht hinterlegt";
-      $("state_" + s).className = "key-state" + (stored ? " ok" : "");
-      $("key_" + s).placeholder = stored ? "Neuen Schlüssel einfügen" : "Schlüssel einfügen";
-      $("chk_" + s).style.display = $("del_" + s).style.display = stored ? "" : "none";
-    }
-  }
-  function keyMessage(s, text, kind) { const m = $("msg_" + s); m.textContent = text; m.className = "hint " + (kind || ""); }
-  async function saveKey(s) {
-    const input = $("key_" + s), error = await api().set_api_key(s, input.value);
-    input.value = "";                                    // the key never stays in the page
-    if (error) { keyMessage(s, error, "error"); return; }
-    fillKeys((await api().data()).api_keys);
-    checkKey(s);
-  }
-  async function checkKey(s) {
-    keyMessage(s, "Prüfe …");
-    const r = await api().check_api_key(s);
-    keyMessage(s, r.message, r.ok ? "ok" : "error");
-  }
-  async function deleteKey(s, name) {
-    if (!await ask({title: `Schlüssel für ${name} entfernen?`, confirm: "Entfernen", danger: true,
-                    text: `FLEX3 Light kann ${name} danach nicht mehr nutzen, bis du wieder einen Schlüssel einfügst. `
-                          + "Beim Anbieter bleibt der Schlüssel gültig."})) return;
-    await api().delete_api_key(s);
-    fillKeys((await api().data()).api_keys);
-    keyMessage(s, "Entfernt.");
-  }
 
   // ---------------------------------------------------------------- recording bar and status
   let lastConnection = "";
@@ -3281,7 +3207,7 @@
     const c = $("conn"), [text, title] = CONNECTION[st.connection] || ["", ""];
     c.className = "conn " + st.connection;
     c.textContent = text;
-    if (st.server) showServerId(st.server.name, st.server.version, st.server_kind);
+    if (st.server) showServerId(st.server.name, st.server.version);
     c.title = title + (st.profile_pending && st.connection === "offline" ? ". Geänderte Module warten auf die Übertragung." : "")
       + (st.profile_status === "no-profile" ? ". Dieser Zugang hat am Server kein Profil, die Module bleiben lokal." : "");
   }
@@ -3410,11 +3336,11 @@
     $("toServer").title = connected ? "Transkription, Schnitt, Themenvideos und Veröffentlichung, angemeldet als du"
                                     : "Mit dem Verbindungscode vom Server, in den Einstellungen";
     $("manageModules").style.display = connected ? "" : "none";
-    if (sv) showServerId(sv.name || "", sv.version || "", sv.active || "");
+    if (sv) showServerId(sv.name || "", sv.version || "");
   }
-  function showServerId(name, version, kind) {
+  function showServerId(name, version) {
     const host = serverUrl.replace(/^https?:[/][/]/, "").replace(/[/].*$/, "");
-    $("serverName").textContent = !connected ? "" : kind === "test" ? "Testserver auf diesem Rechner" : name || host;
+    $("serverName").textContent = !connected ? "" : name || host;
     $("serverName").title = connected ? serverUrl : "";
     $("serverVersion").textContent = connected && version ? "Version " + version : "";
     $("serverId").style.display = connected ? "" : "none";

@@ -278,7 +278,7 @@ class PipelineRunner:
                 transcribers = self._transcribers()
                 if not transcribers:
                     self._set(folder, "transcribe", "waiting", "Transkription wartet auf einen Schlüssel für "
-                              "AssemblyAI oder OpenAI (Einstellungen, KI-Dienste)")
+                              "AssemblyAI oder OpenAI (Schlüssel des Servers)")
                     return False
                 meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
                 for i, t in enumerate(transcribers):
@@ -304,7 +304,7 @@ class PipelineRunner:
                 key = self.key("openai")
                 if not key:
                     self._set(folder, "cut", "waiting", "Schnitt-Vorschlag wartet auf den OpenAI-Schlüssel "
-                              "(Einstellungen, KI-Dienste)")
+                              "(Schlüssel des Servers)")
                     return False
                 listener = None
                 aai = self.key("assemblyai")
@@ -424,7 +424,7 @@ class PipelineRunner:
                 key = self.key("openai")
                 if not key:
                     self._set(folder, "summary", "waiting", "Zusammenfassung wartet auf den OpenAI-Schlüssel "
-                              "(Einstellungen, KI-Dienste)")
+                              "(Schlüssel des Servers)")
                     return False
                 self._set(folder, "summary", "running", "Die Zusammenfassung entsteht …")
                 model = llm.stage_config("summary", self.models())     # the summary needs the Responses API

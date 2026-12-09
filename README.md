@@ -119,7 +119,7 @@ The app starts no script for this, neither PowerShell nor a batch file: a helper
 
 ### Running from source
 
-Requirements: Windows 10 or 11, OBS Studio 28 or later, Python 3.10 or later and [ffmpeg](https://ffmpeg.org/) on the `PATH` with `libx264` (and `h264_nvenc` for NVIDIA cards). The test server's summary PDF also needs [Typst](https://typst.app/) (`winget install Typst.Typst`).
+Requirements: Windows 10 or 11, OBS Studio 28 or later, Python 3.10 or later and [ffmpeg](https://ffmpeg.org/) on the `PATH` with `libx264` (and `h264_nvenc` for NVIDIA cards). The dev server's summary PDF also needs [Typst](https://typst.app/) (`winget install Typst.Typst`).
 
 ```bash
 pip install -r requirements.txt
@@ -128,7 +128,7 @@ python recorder.py
 
 `flex3-light.cmd` starts it without a console window, and `python tools/start_menu.py` adds a Start menu entry with the app's icon. `python tools/setup_obs.py` checks the OBS connection and lists the devices OBS sees. The app reads the remote-control password from OBS's own configuration, with the environment variable `OBS_WEBSOCKET_PASSWORD` as a fallback; it is never printed. Tests: `python -m pytest tests` (needs `requirements-dev.txt`).
 
-**A server on this computer.** The test server (and the only server until it ran on the workstation, phase 6): a connection to `127.0.0.1` makes the app start the server itself (`local_server.py`) when nothing answers there: `tools/dev_server.py --idle-exit 30` without a window, logging to `%LOCALAPPDATA%\flex3-light-devserver\server.log`. It goes on working after the window is closed and ends by itself after thirty minutes without a request once its pipeline has nothing left to do. A server elsewhere is left alone, and the packaged exe starts none. `python tools/dev_server.py --invite` prints a connection code for it (see [server/README.md](server/README.md)); keys for its AI services are entered in the app under **Einstellungen**, **KI-Dienste** and kept in the Windows Credential Manager.
+**A server on this computer, for developers.** `python tools/dev_server.py` runs the server here by hand, and `python tools/dev_server.py --invite` prints a connection code; the app connects to it like to any server (see [server/README.md](server/README.md)). The app itself knows nothing of a server on this computer and starts none (since 2026-12-09). The dev server reads keys for its AI services from the Windows Credential Manager, or runs without them (`--no-keys`).
 
 **Lecture recorder and FLEX3 Light side by side.** FLEX3 Light is a fork of the [lecture recorder](https://github.com/winf-hsos/lecture-recorder), with its Git history. Both can be installed on the same machine. They keep separate settings (`%APPDATA%\flex3-light`), raw folders, OBS profiles and scene collections (`FLEX3Light` instead of `Lecture`) and taskbar identities. They cannot run at the same time, because both drive the one OBS instance and register the same hotkeys; FLEX3 Light refuses to start while the lecture recorder is open. On its first start FLEX3 Light takes over the lecture recorder's settings, except for the raw folder.
 
@@ -158,8 +158,7 @@ It bundles ffmpeg from your `PATH` (or `--ffmpeg <ffmpeg.exe>`) and writes the f
 | `library.py` | The session folders of the archive for **Meine Aufnahmen**: summary, transcript, media and the steps of the way |
 | `recordings.py` | What a lecturer can do with a recording (review, cut, approval, deletion), shared by the app and the server |
 | `lecturer_profile.py` | The lecturer's modules and preferences: local copy, seeding on the first start, merge with the server entry by entry |
-| `tools/dev_server.py` | Runs the server on this computer and points the app at it |
-| `local_server.py` | Starts that server when the connection points to this computer and nothing answers |
+| `tools/dev_server.py` | Runs the server on this computer by hand, for developers |
 | `server/` | The receiving server (FastAPI), see [server/README.md](server/README.md) |
 | `obs_remote.py` | Minimal obs-websocket v5 client, OBS startup, switching the remote control on |
 | `obs_scene.py` | OBS profile, scene, sources, encoder settings, screen crop |

@@ -18,21 +18,21 @@ import re
 import subprocess
 import threading
 import time
+import urllib.parse
 import webbrowser
 from pathlib import Path
 
 import activity
 import app_logs
+import credentials
 import hardware
 import identify
 import library
-import services
 import monitors                  # sets DPI awareness on import: physical pixels
 import obs_remote as remote
 import obs_scene as scene
 import delivery as delivery_mod
 import device_watch
-import local_server
 from delivery import Delivery, recycle
 from hotkeys import HOTKEY_PAUSE, HOTKEY_PRIVATE, GlobalKeys
 from lecturer_profile import Profile, seed_entries
@@ -62,16 +62,10 @@ def clean_name(text: str) -> str:
 
 
 SERVER_SECRET = "server"     # name of the device token in the Windows Credential Manager
-# Two connections since 2026-11-25: the server on the workstation ("main") and a test server on this
-# computer ("test"), to try a change before it goes there. Which one a connection code fills follows
-# from its address. Each keeps its address and device in settings["servers"] and its token under its
-# own name in the Credential Manager; the one in use is mirrored in server_url and device_id.
-SERVERS = {"main": SERVER_SECRET, "test": "server-test"}
-SERVER_LABELS = {"main": "Server", "test": "Testserver (lokal)"}
-
-
-def server_kind(url: str) -> str:
-    return "test" if local_server.is_local(url) else "main"
+# One connection (Nicolas, 2026-12-09). From 2026-11-25 there was a second one, to a test server on this
+# computer that the app started from source; it is gone with everything else of that test server.
+OLD_TEST_SECRET = "server-test"
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
 def server_client(settings: dict) -> ServerClient | None:
@@ -80,7 +74,7 @@ def server_client(settings: dict) -> ServerClient | None:
     The address is a setting, the device token lives in the Credential Manager (since
     2026-11-06; a token still in settings.json is moved there on start)."""
     url = settings.get("server_url")
-    token = services.credentials.get(SERVERS[server_kind(url)]) if url else None
+    token = credentials.get(SERVER_SECRET) if url else None
     if url and token:
         return ServerClient(url, token, settings.get("upload_kbit"))
     return None
@@ -94,23 +88,27 @@ def server_api_split(code: str) -> tuple[str, str]:
 
 def _move_token_out_of_settings(settings: dict) -> None:
     if settings.get("server_token"):
-        services.credentials.put(SERVER_SECRET, settings.pop("server_token"))
+        credentials.put(SERVER_SECRET, settings.pop("server_token"))
         save_settings(settings)
 
 
-def _move_connection_into_servers(settings: dict) -> None:
-    """One-off (2026-11-25): the one connection of before becomes one of the two. A connection to
-    this computer is the test server, and its token moves to the test server's name."""
-    url = settings.get("server_url")
-    if not url or "servers" in settings:
-        return
-    kind = server_kind(url)
-    settings["servers"] = {kind: {"url": url, "device_id": settings.get("device_id", "")}}
-    if SERVERS[kind] != SERVER_SECRET:
-        token = services.credentials.get(SERVER_SECRET)
-        if token:
-            services.credentials.put(SERVERS[kind], token)
-            services.credentials.delete(SERVER_SECRET)
+def _forget_test_server(settings: dict) -> None:
+    """One-off (2026-12-09): the test server on this computer is gone. Its connection and token are
+    forgotten; where it was in use, the app goes back to the other server, or else records locally."""
+    stored = settings.pop("servers", None)
+    url = settings.get("server_url", "")
+    if stored is None and urllib.parse.urlsplit(url).hostname not in LOCAL_HOSTS:
+        return                                   # nothing of the test server here
+    credentials.delete(OLD_TEST_SECRET)
+    if urllib.parse.urlsplit(url).hostname in LOCAL_HOSTS:
+        main = (stored or {}).get("main")
+        if main:
+            settings.update({"server_url": main["url"], "device_id": main["device_id"]})
+        else:                                    # a connection from before 2026-11-25 kept its token here
+            settings.pop("server_url", None)
+            settings.pop("device_id", None)
+            if stored is None:
+                credentials.delete(SERVER_SECRET)
     save_settings(settings)
 
 
@@ -245,7 +243,7 @@ class Core:
             self.profile.seed(seed_entries(self.archive, self.term, self.settings.get("module_file")))
         _move_preferences_to_profile(self.settings, self.profile)
         _move_token_out_of_settings(self.settings)
-        _move_connection_into_servers(self.settings)
+        _forget_test_server(self.settings)
         self.delivery = Delivery(self.raw_dir, server_client(self.settings), self.profile)
         self.delivery.log_source = app_logs.collect
         self.about = {"url": "", "name": "", "version": "", "at": 0.0}   # what the server in use says of itself
@@ -268,11 +266,10 @@ class Core:
             t, self.start_step = time.time(), text
 
         # Since phase 5 (2026-11-09) the app only records: transcription, cut, rendering and the rest
-        # run on the server, and a local server is started here if the connection points to one.
-        local_server.ensure(self.settings.get("server_url", ""))
+        # run on the server.
         threading.Thread(target=self._tidy, daemon=True, name="tidy").start()
 
-        step("OBS wird gestartet …", "local server")
+        step("OBS wird gestartet …", "tidy")
         remote.start(profile=scene.NAME, collection=scene.NAME)
         self.o = remote.Obs().__enter__()
         step("Die letzte Aufnahme wird übernommen …", "obs")
@@ -323,7 +320,6 @@ class Core:
         return {"term": self.term,
                 "modules": [m["name"] for m in self.profile.modules()],
                 "profile": self.profile.modules(), "user": self.profile.user(), "preview_url": self.preview.url,
-                "api_keys": services.status(),
                 "module": self.module,
                 "devices": {k: [n for n, _ in v] for k, v in self.devices.items()},
                 "choice": dict(self.choice), "archive_dir": str(self.archive), "raw_dir": str(self.raw_dir),
@@ -428,32 +424,12 @@ class Core:
                       m["height"] - g["top"] - g["bottom"], "Dieser Bildschirm wird aufgenommen", detail)
         return ""
 
-    # ---------------------------------------------------------- AI service keys
-
-    def set_api_key(self, service: str, secret: str) -> str:
-        """Store a key from the settings in the Credential Manager; returns an error or ''."""
-        secret = (secret or "").strip()
-        if service not in services.SERVICES:
-            return "Unbekannter Dienst."
-        if not secret:
-            return "Bitte einen Schlüssel einfügen."
-        services.credentials.put(service, secret)
-        return ""
-
-    def delete_api_key(self, service: str) -> None:
-        if service in services.SERVICES:
-            services.credentials.delete(service)
-
     # ---------------------------------------------------------- server connection
 
     def server_info(self) -> dict:
         """What the settings show about the connections; never a token."""
         url = self.settings.get("server_url", "")
-        stored = self.settings.get("servers", {})
         return {"url": url if self.delivery.client else "", "device_id": self.settings.get("device_id", ""),
-                "active": server_kind(url) if url and self.delivery.client else "",
-                "servers": [{"kind": k, "label": SERVER_LABELS[k], "url": stored[k]["url"]}
-                            for k in SERVERS if k in stored],
                 "user_name": self.profile.data.get("user_name", ""), "connection": self.delivery.connection(),
                 **self.server_about()}
 
@@ -498,20 +474,18 @@ class Core:
             return "Eine Aufnahme ist erst zum Teil beim Server. Wechseln geht, sobald sie ganz angekommen ist."
         return ""
 
-    def _use_server(self, kind: str) -> None:
-        c = self.settings["servers"][kind]
-        self.settings.update({"server_url": c["url"], "device_id": c["device_id"]})
+    def _use_server(self, url: str, device_id: str) -> None:
+        self.settings.update({"server_url": url, "device_id": device_id})
         save_settings(self.settings)
         self.delivery.client = server_client(self.settings)
         self.delivery.reachable, self.delivery.server_down_until = None, 0.0
         self.delivery.logs_due = True            # the new server gets the logs too
         self.profile.status = "local"
         self.delivery.wake.set()                 # first sync of the profile right away
-        local_server.ensure(c["url"])
 
     def connect_server(self, code: str) -> str:
         """Register this computer with a connection code ("<key>@<address>") and use that server;
-        returns an error or ''. An address on this computer is the test server, any other the server."""
+        returns an error or ''. A new code replaces the connection there was."""
         key, url = server_api_split(code)
         url = url or self.settings.get("server_url", "")
         if not key:
@@ -528,26 +502,14 @@ class Core:
             return str(e.detail) if e.status == 403 else f"Der Server lehnt ab: {e}"
         except OSError as e:
             return f"Der Server ist nicht erreichbar: {getattr(e, 'reason', e)}"
-        kind = server_kind(url)
-        services.credentials.put(SERVERS[kind], answer["token"])
-        self.settings.setdefault("servers", {})[kind] = {"url": url, "device_id": answer["device_id"]}
-        self._use_server(kind)
-        return ""
-
-    def use_server(self, kind: str) -> str:
-        """Use the other of the two connections; both stay registered. Returns an error or ''."""
-        c = self.settings.get("servers", {}).get(kind)
-        if c is None or not services.credentials.get(SERVERS[kind]):
-            return "Mit diesem Server ist der Rechner nicht verbunden."
-        if error := self._changing_server(c["url"]):
-            return error
-        self._use_server(kind)
+        credentials.put(SERVER_SECRET, answer["token"])
+        self._use_server(url, answer["device_id"])
         return ""
 
     def await_server(self, timeout: float = 45) -> str:
         """After a change of connection, wait until the server in use answers and the profile came
         from it, so the window shows that server's modules and recordings and not the last one's.
-        The test server on this computer may need several seconds to start. Returns '' or why the
+        Returns '' or why the
         server is not there yet; the app then keeps trying in the background as always."""
         client = self.delivery.client
         if client is None:
@@ -569,27 +531,16 @@ class Core:
         return ""
 
     def disconnect_server(self) -> str:
-        """Forget the connection in use and record locally only; the server keeps what it has, and the
-        other connection stays to be chosen again."""
+        """Forget the connection and record locally only; the server keeps what it has."""
         if self.session is not None:
             return "Während einer Aufnahme lässt sich die Verbindung nicht ändern."
-        url = self.settings.get("server_url", "")
-        if url:
-            kind = server_kind(url)
-            services.credentials.delete(SERVERS[kind])
-            self.settings.get("servers", {}).pop(kind, None)
+        credentials.delete(SERVER_SECRET)
         for k in ("server_url", "device_id"):
             self.settings.pop(k, None)
         save_settings(self.settings)
         self.delivery.client = None
         self.profile.status = "local"
         return ""
-
-    def check_api_key(self, service: str) -> dict:
-        if service not in services.SERVICES:
-            return {"ok": False, "message": "Unbekannter Dienst."}
-        ok, message = services.check(service)
-        return {"ok": ok, "message": message}
 
     def save_module(self, entry: dict) -> str:
         """Add or change a module in the profile; returns an error message for the UI or ''."""
@@ -848,8 +799,7 @@ class Core:
                 "connection": self.delivery.connection(), "profile_status": self.profile.status,
                 "profile_pending": self.profile.dirty() and self.delivery.connection() != "local",
                 "profile_stamp": f"{self.profile.data['revision']}-{self.profile.data['synced_at']}",
-                "devices_stamp": self.devices_stamp, "server": self.server_about(),
-                "server_kind": server_kind(self.settings.get("server_url", "")) if self.delivery.client else ""}
+                "devices_stamp": self.devices_stamp, "server": self.server_about()}
 
     def _loop(self) -> None:
         next_device_check = 0.0

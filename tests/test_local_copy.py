@@ -1,5 +1,5 @@
 """Phase 5 (2026-11-09): the app only records. The local copy of a recording goes to the recycle
-bin seven days after the server confirmed it, and a server at 127.0.0.1 is started by the app."""
+bin seven days after the server confirmed it."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import delivery  # noqa: E402
-import local_server  # noqa: E402
 
 
 def filed(archive: Path, name: str) -> Path:
@@ -41,23 +40,3 @@ def test_a_folder_without_session_is_never_confirmed(tmp_path):
     folder.mkdir(parents=True)
     delivery.mark_confirmed(folder, "http://127.0.0.1:8765")
     assert not (folder / delivery.CONFIRMED).exists()
-
-
-def test_the_app_starts_only_a_local_server_that_is_not_running(monkeypatch):
-    started = []
-    monkeypatch.setattr(local_server.subprocess, "Popen", lambda *a, **k: started.append(a[0]))
-    monkeypatch.setattr(local_server, "running", lambda url, timeout=2: url.endswith(":8765"))
-    assert local_server.is_local("http://127.0.0.1:8765") and local_server.is_local("http://localhost:9000/")
-    assert not local_server.is_local("https://flex3.hs-osnabrueck.de") and not local_server.is_local("")
-    assert not local_server.ensure("https://flex3.hs-osnabrueck.de")             # a server elsewhere is left alone
-    assert not local_server.ensure("")                                           # not connected
-    assert not local_server.ensure("http://127.0.0.1:8765")                      # already running
-    assert started == []
-    monkeypatch.setattr(local_server, "running", lambda url, timeout=2: False)
-    monkeypatch.setattr(local_server.Path, "home", staticmethod(lambda: ROOT / ".pytest_cache" / "home"))
-    assert local_server.ensure("http://127.0.0.1:8766")
-    args = started[0]
-    assert args[1].endswith("dev_server.py") and args[2:] == ["--port", "8766", "--idle-exit", "30"]
-    assert Path(args[0]).name.lower() == "python.exe"                            # never pythonw: it logs
-    monkeypatch.setattr(local_server.sys, "frozen", True, raising=False)
-    assert not local_server.ensure("http://127.0.0.1:8767")                      # the exe carries no server
