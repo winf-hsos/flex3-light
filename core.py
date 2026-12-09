@@ -825,6 +825,8 @@ class Core:
             return text, "ok"
         if info["completed"]:
             return text + " · an den Server übertragen", "ok"
+        if info.get("incompatible"):
+            return text + " · der Server ist nicht kompatibel, die Übertragung folgt nach seinem Update", "error"
         if info["server_error"]:
             return text + " · Server nicht erreichbar, die Übertragung folgt", "info"
         return text + f" · Übertragung {info['uploaded']} von {info['parts']} Teilen", "info"

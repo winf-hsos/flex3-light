@@ -43,6 +43,9 @@ class Client:
     def health(self):
         pass
 
+    def about(self):
+        return {"parts": ["tracks", "canvas"]}
+
 
 def test_logs_go_once_after_a_start_and_again_after_a_recording(tmp_path):
     c = Client()

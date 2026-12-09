@@ -89,6 +89,7 @@
   .conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--mist); flex: none; }
   .conn.online::before { background: var(--green); }
   .conn.offline::before { background: var(--amber); }
+  .conn.incompatible::before { background: var(--red); }
   /* a newer version: a quiet pill in the foot that opens the update dialog (updates.py) */
   .update-pill { flex: none; display: none; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
     background: var(--sky); color: var(--deep); font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -1007,7 +1008,8 @@
     local: ["Nur auf diesem Rechner", "Kein Server eingerichtet: alles bleibt auf diesem Rechner"],
     connecting: ["Verbinde …", "Der Server wird gesucht"],
     online: ["Mit dem Server verbunden", "Aufnahmen und Module werden abgeglichen"],
-    offline: ["Server nicht erreichbar", "Aufnahmen und Änderungen an den Modulen werden übertragen, sobald er wieder da ist"]};
+    offline: ["Server nicht erreichbar", "Aufnahmen und Änderungen an den Modulen werden übertragen, sobald er wieder da ist"],
+    incompatible: ["Server nicht kompatibel", "Dieser Server ist zu alt für diese Fassung von FLEX3 Light und nimmt keine Aufnahmen an. Sie bleiben auf diesem Rechner und werden übertragen, sobald der Server aktualisiert ist"]};
 
   // ---------------------------------------------------------------- new versions (updates.py)
   // The app asks GitHub at start; st.update says what it found and how far an update is. The foot shows

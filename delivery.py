@@ -14,11 +14,12 @@ lecturer's computer as possible):
     canvas  the server splits (GET /status lists "canvas" in "parts"): every minute goes up
             as OBS wrote it, with its freeze spans; only its checksum is computed here. The
             archive gets the minutes joined without re-encoding (canvas.mkv) as a backup.
-    tracks  a server from before 2026-12-08: every minute is split here into screen, camera
-            and program mix (split.py, at low priority), as before.
-    local   no server: split here as well, and the archive holds the three tracks.
-    None    a server is set but has not answered yet: nothing is split until it does; a
-            recording stopped meanwhile is archived as canvas.mkv.
+    local   no server: every minute is split here into screen, camera and program mix
+            (split.py, at low priority), and the archive holds the three tracks.
+    None    a server is set but has not answered yet, or is too old to take raw minutes
+            (not compatible, decided 2026-12-09: no splitting here for it): nothing is split
+            or sent until it does; a recording stopped meanwhile is archived as canvas.mkv.
+    tracks  sessions of a version before 2026-12-09 only, which were split here for the server.
 
 Each session lives in a folder below the raw folder with a manifest.json, so work
 that a closed window or a crash interrupted continues at the next start. Nothing is
@@ -49,6 +50,7 @@ from version import __version__ as VERSION
 SEGMENT_MINUTES = 1         # OBS splits the recording this often
 SETTLE = 3.0                # a finished segment must be untouched this long before it is read
 RETRY = (5, 15, 30, 60)     # seconds between attempts while the server is unreachable
+RECHECK = 60                # seconds before an incompatible server is asked again
 # File names in a session folder, as the FLEX3 contract has them.
 TRACK_FILES = {"mix": "recording.mp4", "screen": "screen.mp4", "camera": "camera.mp4"}
 CANVAS_FILE = "canvas.mkv"  # the archive's backup in mode "canvas": the minutes as OBS wrote them, joined
@@ -227,7 +229,14 @@ class Session:
         with self.lock:
             tmp = self.folder / "manifest.json.tmp"
             tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
-            os.replace(tmp, self.folder / "manifest.json")
+            for attempt in range(10):
+                try:
+                    os.replace(tmp, self.folder / "manifest.json")
+                    return
+                except PermissionError:            # a virus scanner reads the file it just saw written
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.1)
 
     def add_span(self, a: float, b: float) -> None:
         with self.lock:
@@ -268,6 +277,8 @@ class Delivery:
         # after a start and after each recording
         self.log_source: Callable[[], list[tuple[str, bytes]]] | None = None
         self.logs_due = True
+        self.incompatible = False       # the server does not take raw minutes (_check_server)
+        self.checked_at = 0.0
 
     def start(self, still_recording: Path | None = None) -> "Delivery":
         """Pick up unfinished sessions from earlier runs and start both threads.
@@ -361,6 +372,7 @@ class Delivery:
                     "deliver": s.data["deliver"], "uploaded": uploaded, "parts": total,
                     "completed": s.data["server"]["completed"], "error": s.data["error"],
                     "server_error": self.server_error if s.data["deliver"] else "",
+                    "incompatible": bool(s.data["deliver"] and s.data.get("mode") is None and self.incompatible),
                     "screen": s.data["archive"]["screen"], "module": s.data["module"],
                     "session_folder": s.data["archive"].get("session_folder"),
                     "alttab": len(s.data["alttab"]) if s.data["hide_alttab"] else 0}
@@ -577,6 +589,8 @@ class Delivery:
         """"local" without a server, else "online", "offline" or "connecting" before the first contact."""
         if not self.client:
             return "local"
+        if self.reachable and self.incompatible:
+            return "incompatible"
         return {True: "online", False: "offline", None: "connecting"}[self.reachable]
 
     def _online(self) -> None:
@@ -631,21 +645,25 @@ class Delivery:
                 self.last_exception = f"logs: {e!r}"
         if self.reachable is not True or time.time() - self.last_contact > 60:
             try:                                   # nothing to send: still keep the status in the window right
-                self.client.health()
+                self._check_server()
                 self._online()
             except (OSError, ServerError) as e:
                 self._offline(e)
         return False
 
-    def _server_mode(self) -> str:
-        """"canvas" where the server splits the minutes itself, else "tracks"."""
+    def _check_server(self) -> bool:
+        """Whether the server takes the minutes as OBS wrote them (GET /status lists "canvas" in "parts", since
+        2026-12-08). One that does not is not compatible (Nicolas, 2026-12-09: no splitting here for old servers):
+        the window says so, recordings stay on this computer, and the question is asked again every RECHECK
+        seconds, so they go up once the server has been updated."""
         try:
             parts = self.client.about().get("parts") or []
         except ServerError as e:
-            if e.status != 404:                    # GET /status came on 2026-11-25; before, only tracks
+            if e.status != 404:                    # GET /status came on 2026-11-25
                 raise
             parts = []
-        return "canvas" if "canvas" in parts else "tracks"
+        self.incompatible, self.checked_at = "canvas" not in parts, time.time()
+        return not self.incompatible
 
     def _upload_step(self, s: Session) -> bool:
         sv = s.data["server"]
@@ -655,9 +673,12 @@ class Delivery:
             self._finish(s)
             return True
         if s.data.get("mode") is None:
-            mode = self._server_mode()
+            if self.incompatible and time.time() - self.checked_at < RECHECK:
+                return False
+            if not self._check_server():
+                return False                       # stays here; archived as canvas.mkv after the stop
             with s.lock:
-                s.data["mode"] = mode
+                s.data["mode"] = "canvas"
                 s.save()
             self.wake.set()                        # the processor can prepare the minutes now
             return True

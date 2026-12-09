@@ -247,23 +247,29 @@ def test_unreachable_server_keeps_everything_and_resumes(tmp_path, server, segme
     wait_for(lambda: not s.folder.exists())
 
 
-def test_an_older_server_gets_the_three_tracks(tmp_path, server, segments):
-    """A server from before 2026-12-08 does not list "canvas": the app splits as before."""
+def test_an_older_server_is_not_compatible(tmp_path, server, segments, monkeypatch):
+    """A server from before 2026-12-08 does not list "canvas": the window says it is not compatible, nothing is
+    split or sent (Nicolas, 2026-12-09), the recording stays here, and it goes up once the server is updated."""
     url, data = server
+    monkeypatch.setattr(delivery, "RECHECK", 1)
     client = RecordingClient(url, TOKEN, about={"name": "flex3", "version": "0.2.3"})
     d = delivery.Delivery(tmp_path / "raw", client).start()
+    wait_for(lambda: d.connection() == "incompatible")
     s = begin(d, tmp_path / "archive", camera=False)
     for f in segments[:2]:
         put(s, f)
     d.stop(s, save=True)
-    wait_for(lambda: s.data["state"] == "done")
-    assert s.data["mode"] == "tracks"
-    assert sorted((t, i) for t, i, *_ in client.sent) == [("mix", 0), ("mix", 1), ("screen", 0), ("screen", 1)]
+    wait_for(lambda: s.data["state"] == "archived")
+    time.sleep(3)
+    assert s.data["mode"] is None and client.sent == [] and not s.parts_dir.exists()
+    assert not (data / "incoming" / s.id).exists()
+    assert d.summary(s)["incompatible"] and d.connection() == "incompatible"
     local = Path(s.data["archive"]["session_folder"])
-    wait_for(lambda: (local / delivery.CONFIRMED).exists())
-    assert sorted(p.name for p in local.iterdir()) == ["confirmed.json", "recording.mp4", "screen.mp4", "session.json"]
-    assert sorted(p.name for p in (data / "sessions" / s.id).iterdir()) == ["recording.mp4", "screen.mp4",
-                                                                            "session.json"]
+    assert sorted(p.name for p in local.iterdir()) == ["canvas.mkv", "session.json"]
+    client._about = None                             # the server has been updated
+    wait_for(lambda: s.data["state"] == "done")
+    assert d.connection() == "online" and [t for t, *_ in client.sent] == ["canvas", "canvas"]
+    assert (data / "sessions" / s.id / "recording.mp4").exists()
 
 
 def test_upload_resumes_after_a_crash(tmp_path, server, segments):
