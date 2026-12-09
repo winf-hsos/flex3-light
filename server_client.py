@@ -75,11 +75,16 @@ class ServerClient:
     def status(self, sid: str) -> dict:
         return self._call("GET", f"/sessions/{sid}")[1]
 
-    def put_part(self, sid: str, track: str, index: int, path: Path, sha256: str) -> None:
+    def put_part(self, sid: str, track: str, index: int, path: Path, sha256: str, canvas: dict | None = None) -> None:
+        """One minute of a track; with `canvas` (track "canvas") the minute as OBS wrote it, and with it what the
+        server needs to split it: {"screen_size": [w, h], "camera": bool, "freeze": [[a, b], ...]} in seconds of
+        the minute (since 2026-12-08, where GET /status lists "canvas" in "parts")."""
+        headers = {"X-Content-SHA256": sha256, "Content-Type": "video/mp4"}
+        if canvas is not None:
+            headers.update({"X-Canvas": json.dumps(canvas, separators=(",", ":")), "Content-Type": "video/x-matroska"})
         with open(path, "rb") as f:
             self._call("PUT", f"/sessions/{sid}/parts/{track}/{index}", body=_Throttled(f, self.rate),
-                       headers={"X-Content-SHA256": sha256, "Content-Type": "video/mp4"},
-                       length=path.stat().st_size)
+                       headers=headers, length=path.stat().st_size)
 
     def complete(self, sid: str, session: dict, parts: dict[str, int], activity: dict | None = None) -> str:
         """activity: {"activity": [[start, end, program, matched word]], "private": [[start, end]]}, never

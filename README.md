@@ -48,7 +48,7 @@ A few things happen without your doing: the FLEX3 Light window is never part of 
 
 ## Where recordings go
 
-Every recording is first filed on your computer, so nothing depends on the network during a lecture. It gets its own folder:
+Every recording is first filed on your computer, so nothing depends on the network during a lecture. Without a server it gets its own folder:
 
 ```
 <archive>\<term>\<module>\<date> - <topic>\
@@ -61,7 +61,16 @@ Every recording is first filed on your computer, so nothing depends on the netwo
 
 `screen.mp4` and `camera.mp4` have the same sound and start at the same instant, so they can be placed side by side in an editor without syncing. The term is derived from the date (`2026-27 - WS`, `2026 - SS`). The archive and the folder for raw files are set under **Einstellungen**, **Ablage**; after a recording, **Ordner** opens its folder.
 
-The recording is filed within seconds of stopping, even after three hours, because each finished minute is processed in the background while the lecture goes on. With a server connected, each minute is also uploaded right away; when the network is gone, uploading continues once it is back, also after a restart. Seven days after the server has confirmed a recording completely, the app moves the local folder to the recycle bin. A recording the server never confirmed stays, and without a server nothing is removed.
+With a server connected (one from 2026-12-08 on), your computer does not split anything: each finished minute goes to the server just as OBS recorded it, and the server makes the three videos and freezes the Alt+Tab and privacy spans there. The folder on your computer then holds the recording as OBS made it, screen and webcam side by side and not frozen, as a backup:
+
+```
+<archive>\<term>\<module>\<date> - <topic>\
+    canvas.mkv      screen at the left, webcam at the right, as OBS recorded them
+    session.json    module, language, date, duration, and the spans the server freezes
+    activity.json   as above
+```
+
+The recording is filed within seconds of stopping, even after three hours, because each finished minute is handled in the background while the lecture goes on. With a server connected, each minute is also uploaded right away; when the network is gone, uploading continues once it is back, also after a restart. Seven days after the server has confirmed a recording completely, the app moves the local folder to the recycle bin. A recording the server never confirmed stays, and without a server nothing is removed.
 
 ## After the recording
 

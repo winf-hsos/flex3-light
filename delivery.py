@@ -3,16 +3,28 @@
 OBS writes a new file every minute into the session's own raw folder. Two background
 threads take it from there:
 
-    processor   splits every finished segment into screen, camera and program mix
-                (split.py, at low priority while recording), and after the stop joins
-                the parts into the local archive
-    uploader    sends every processed part to the FLEX3 Light server (server/), and
+    processor   prepares every finished segment for the way it leaves this computer (the
+                session's "mode", below), and after the stop writes the local archive
+    uploader    sends every prepared minute to the FLEX3 Light server (server/), and
                 after the archive is written completes the session there
+
+The mode of a session (decision of 2026-12-08, Nicolas: as little computing on the
+lecturer's computer as possible):
+
+    canvas  the server splits (GET /status lists "canvas" in "parts"): every minute goes up
+            as OBS wrote it, with its freeze spans; only its checksum is computed here. The
+            archive gets the minutes joined without re-encoding (canvas.mkv) as a backup.
+    tracks  a server from before 2026-12-08: every minute is split here into screen, camera
+            and program mix (split.py, at low priority), as before.
+    local   no server: split here as well, and the archive holds the three tracks.
+    None    a server is set but has not answered yet: nothing is split until it does; a
+            recording stopped meanwhile is archived as canvas.mkv.
 
 Each session lives in a folder below the raw folder with a manifest.json, so work
 that a closed window or a crash interrupted continues at the next start. Nothing is
-deleted before it is safe: raw segments only after the archive is written and
-checked, parts only after the server has confirmed the complete session.
+deleted before it is safe: raw segments only after the archive is written and checked
+(and, while the server still needs them, only after it has confirmed the session),
+parts only after the server has confirmed the complete session.
 """
 from __future__ import annotations
 
@@ -39,6 +51,7 @@ SETTLE = 3.0                # a finished segment must be untouched this long bef
 RETRY = (5, 15, 30, 60)     # seconds between attempts while the server is unreachable
 # File names in a session folder, as the FLEX3 contract has them.
 TRACK_FILES = {"mix": "recording.mp4", "screen": "screen.mp4", "camera": "camera.mp4"}
+CANVAS_FILE = "canvas.mkv"  # the archive's backup in mode "canvas": the minutes as OBS wrote them, joined
 
 
 # ------------------------------------------------------------------ helpers
@@ -196,9 +209,19 @@ class Session:
         """Screen, camera if there is one, and the program mix that the session folder always holds."""
         return ["screen"] + (["camera"] if self.data["camera"] else []) + ["mix"]
 
+    def upload_tracks(self) -> list[str]:
+        """What goes to the server per minute: the minute itself in mode "canvas", else its three tracks."""
+        return ["canvas"] if self.data.get("mode") == "canvas" else self.tracks()
+
     def freeze_spans(self) -> list[list[float]]:
         """Spans where the screen track stands still: Alt+Tab (if hidden) and the privacy key."""
         return (self.data["alttab"] if self.data["hide_alttab"] else []) + self.data.get("private", [])
+
+    def minute_spans(self, seg: dict) -> list[list[float]]:
+        """The freeze spans that fall into a segment, in seconds of that segment."""
+        a0, d = seg["start"], seg["duration"]
+        spans = ([round(max(0.0, a - a0), 3), round(min(d, b - a0), 3)] for a, b in self.freeze_spans())
+        return [[a, b] for a, b in spans if a < b]     # an empty span would only make the server refuse the minute
 
     def save(self) -> None:
         with self.lock:
@@ -254,6 +277,8 @@ class Delivery:
         """
         for manifest in sorted(self.root.glob("*/manifest.json")):
             s = Session(manifest.parent, json.loads(manifest.read_text(encoding="utf-8")))
+            # a session from a version before mode "canvas" was split here
+            s.data.setdefault("mode", "tracks" if s.data["deliver"] else "local")
             running = still_recording is not None and s.raw_dir.resolve() == Path(still_recording).resolve()
             if running and s.data["state"] in ("recording", "stopped"):
                 s.data["state"] = "recording"          # OBS still records it: taken over, not stopped
@@ -281,7 +306,8 @@ class Delivery:
         stem = f"{started:%Y-%m-%d} - {topic or module['name']}"
         data = {"session_id": sid, "state": "recording", "module": module["name"], "topic": topic,
                 "camera": camera, "screen_size": list(screen_size), "hide_alttab": hide_alttab,
-                "deliver": self.client is not None, "alttab": [], "segments": [],
+                "deliver": self.client is not None, "mode": None if self.client is not None else "local",
+                "alttab": [], "segments": [],
                 "archive": {"folder": str(archive_folder), "stem": stem, "screen": None, "camera": None},
                 "server": {"opened": False, "completed": False}, "error": None,
                 "meta": session_metadata(sid, module, topic, started, settings, user or {})}
@@ -329,8 +355,7 @@ class Delivery:
     def summary(self, s: Session) -> dict:
         with s.lock:
             segs = s.data["segments"]
-            tracks = s.tracks()
-            total = len(segs) * len(tracks)
+            total = len(segs) * len(s.upload_tracks())
             uploaded = sum(len(x.get("uploaded", [])) for x in segs)
             return {"state": s.data["state"], "segments": len(segs), "processed": sum(x["processed"] for x in segs),
                     "deliver": s.data["deliver"], "uploaded": uploaded, "parts": total,
@@ -377,7 +402,17 @@ class Delivery:
     def _process(self) -> bool:
         for s in self._active():
             state = s.data["state"]
-            if s.data["error"] or state in ("archived", "done"):
+            if s.data["error"] or state == "done":
+                continue
+            if state == "archived":
+                # archived as canvas.mkv before the server had answered: its minutes are prepared now
+                try:
+                    if self._prepare(s):
+                        return True
+                except Exception as e:
+                    with s.lock:
+                        s.data["error"] = str(e)
+                        s.save()
                 continue
             if state == "discarded":
                 files = list(s.raw_dir.glob("*.mkv"))
@@ -402,43 +437,62 @@ class Delivery:
         return False
 
     def _next_segment(self, s: Session) -> bool:
-        """Register and process the next finished segment; False if there is none yet."""
+        """Register the next finished segment or prepare the next registered one; False if there is nothing."""
+        return self._register(s) or self._prepare(s)
+
+    def _register(self, s: Session) -> bool:
+        """Note the next segment OBS has finished: its file, start and length."""
+        with s.lock:
+            segs = s.data["segments"]
+            known = {x["raw"] for x in segs}
+        files = sorted(s.raw_dir.glob("*.mkv"))
+        new = [f for f in files if f.name not in known]
+        if not new:
+            return False
+        f = new[0]
+        last = f == files[-1]
+        if (last and s.data["state"] == "recording") or time.time() - f.stat().st_mtime < SETTLE:
+            return False                           # OBS is still writing it
+        if s.alttab_open or s.private_open:
+            return False                           # its freeze span is not known yet
+        start, length = sum(x["duration"] for x in segs), split.duration(f)
+        with s.lock:
+            segs.append({"raw": f.name, "start": start, "duration": length, "processed": False,
+                         "sha256": {}, "uploaded": []})
+            s.save()
+        return True
+
+    def _prepare(self, s: Session) -> bool:
+        """Make the next registered segment ready to leave, as the session's mode has it; False if there is none
+        or the mode is not known yet."""
+        mode = s.data.get("mode")
+        if mode is None:
+            return False                           # which server, old or new, is not known yet
         with s.lock:
             segs = s.data["segments"]
             pending = next((i for i, x in enumerate(segs) if not x["processed"]), None)
         if pending is None:
-            files = sorted(s.raw_dir.glob("*.mkv"))
-            known = {x["raw"] for x in segs}
-            new = [f for f in files if f.name not in known]
-            if not new:
-                return False
-            f = new[0]
-            last = f == files[-1]
-            if (last and s.data["state"] == "recording") or time.time() - f.stat().st_mtime < SETTLE:
-                return False                       # OBS is still writing it
-            if s.alttab_open or s.private_open:
-                return False                       # its freeze span is not known yet
-            start, length = sum(x["duration"] for x in segs), split.duration(f)
-            with s.lock:
-                segs.append({"raw": f.name, "start": start, "duration": length, "processed": False,
-                             "sha256": {}, "uploaded": []})
-                s.save()
-            pending = len(segs) - 1
+            return False
         seg = segs[pending]
-        a0, d = seg["start"], seg["duration"]
-        spans = [(max(0.0, a - a0), min(d, b - a0)) for a, b in s.freeze_spans() if b > a0 and a < a0 + d]
-        tracks = s.tracks()
-        s.parts_dir.mkdir(exist_ok=True)
-        split.split_recording(s.raw_dir / seg["raw"], s.part(pending, "screen"),
-                              s.part(pending, "camera") if "camera" in tracks else None,
-                              freeze=spans, screen_size=tuple(s.data["screen_size"]),
-                              mix_out=s.part(pending, "mix") if "mix" in tracks else None,
-                              low_priority=True)     # below the window and OBS, also after the stop
-        # Hashed before taking the lock: the window's status waits for it, and on a slow disk hashing
-        # three tracks of a minute took seconds, in which the window hung (first external test, 2026-12-08).
-        digests = {t: sha256(s.part(pending, t)) for t in tracks}
+        spans = s.minute_spans(seg)
+        raw = s.raw_dir / seg["raw"]
+        if mode == "canvas":
+            digests = {"canvas": sha256(raw)}      # the server splits it; nothing is encoded here
+        else:
+            tracks = s.tracks()
+            s.parts_dir.mkdir(exist_ok=True)
+            split.split_recording(raw, s.part(pending, "screen"),
+                                  s.part(pending, "camera") if "camera" in tracks else None,
+                                  freeze=spans, screen_size=tuple(s.data["screen_size"]),
+                                  mix_out=s.part(pending, "mix") if "mix" in tracks else None,
+                                  low_priority=True)     # below the window and OBS, also after the stop
+            # Hashed before taking the lock: the window's status waits for it, and on a slow disk hashing
+            # three tracks of a minute took seconds, in which the window hung (first external test, 2026-12-08).
+            digests = {t: sha256(s.part(pending, t)) for t in tracks}
         with s.lock:
             seg["sha256"] = digests
+            if mode == "canvas":
+                seg["freeze"] = spans              # final: a minute is registered only with no span open
             seg["processed"] = True
             s.save()
         self.wake.set()                            # the uploader has something new
@@ -451,20 +505,37 @@ class Delivery:
         names of the FLEX3 contract, so the pipeline and later the server work on the same
         kind of folder: recording.mp4 (program mix), screen.mp4, camera.mp4, session.json, and
         activity.json for the cut agent.
+
+        Where the server splits (mode "canvas", or not known yet), the folder holds canvas.mkv instead: the
+        minutes as OBS wrote them, joined without re-encoding and checked in their length, with what it takes to
+        split them in session.json. It stays until the server has confirmed the recording and KEEP_DAYS have
+        passed (decision of 2026-12-08: nothing may be lost). The minutes themselves stay until the server has
+        confirmed, since they are what goes there.
         """
         segs = s.data["segments"]
-        if any(not x["processed"] for x in segs):
-            return False
         if {f.name for f in s.raw_dir.glob("*.mkv")} - {x["raw"] for x in segs}:
             return False                           # the last segment is still settling
+        raw_copy = s.data["deliver"] and s.data.get("mode") != "tracks"
+        if not raw_copy and any(not x["processed"] for x in segs):
+            return False
         if not segs:
             raise RuntimeError("OBS hat keine Datei geschrieben")
         a = s.data["archive"]
         folder = free_dir(Path(a["folder"]) / a["stem"])
-        for track in s.tracks():
-            split.join([s.part(i, track) for i in range(len(segs))], folder / TRACK_FILES[track])
-        (folder / "session.json").write_text(json.dumps(session_document(s), ensure_ascii=False, indent=2),
-                                             encoding="utf-8")
+        document = session_document(s)
+        if raw_copy:
+            split.join([s.raw_dir / x["raw"] for x in segs], folder / CANVAS_FILE)
+            del document["tracks"]                 # those are on the server; here is what they are made from
+            document["canvas"] = {
+                "file": CANVAS_FILE, "screen_size": s.data["screen_size"], "camera": s.data["camera"],
+                "freeze": s.freeze_spans(),
+                "note": "The recording as OBS wrote it: the screen at the left in screen_size, the camera (if any) "
+                        "at the right. The server splits it and freezes the screen in the spans of freeze "
+                        "(seconds of the recording); this copy is not frozen."}
+        else:
+            for track in s.tracks():
+                split.join([s.part(i, track) for i in range(len(segs))], folder / TRACK_FILES[track])
+        (folder / "session.json").write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
         if s.data.get("activity"):
             (folder / "activity.json").write_text(json.dumps(
                 {"note": "Program in front during the recording: [start, end, process, window title], "
@@ -473,11 +544,15 @@ class Delivery:
                 ensure_ascii=False, indent=1), encoding="utf-8")
         with s.lock:
             a["session_folder"] = str(folder)
-            a["screen"] = str(folder / TRACK_FILES["screen"])
-            a["camera"] = str(folder / TRACK_FILES["camera"]) if s.data["camera"] else None
+            if raw_copy:
+                a["screen"], a["camera"] = str(folder / CANVAS_FILE), None
+            else:
+                a["screen"] = str(folder / TRACK_FILES["screen"])
+                a["camera"] = str(folder / TRACK_FILES["camera"]) if s.data["camera"] else None
             s.data["state"] = "archived"
             s.save()
-        shutil.rmtree(s.raw_dir, ignore_errors=True)
+        if not raw_copy:
+            shutil.rmtree(s.raw_dir, ignore_errors=True)
         if self.on_archived:
             self.on_archived(folder)
         if not s.data["deliver"]:
@@ -562,12 +637,29 @@ class Delivery:
                 self._offline(e)
         return False
 
+    def _server_mode(self) -> str:
+        """"canvas" where the server splits the minutes itself, else "tracks"."""
+        try:
+            parts = self.client.about().get("parts") or []
+        except ServerError as e:
+            if e.status != 404:                    # GET /status came on 2026-11-25; before, only tracks
+                raise
+            parts = []
+        return "canvas" if "canvas" in parts else "tracks"
+
     def _upload_step(self, s: Session) -> bool:
         sv = s.data["server"]
         if s.data["state"] == "discarded":
             if sv["opened"]:
                 self.client.delete(s.id)
             self._finish(s)
+            return True
+        if s.data.get("mode") is None:
+            mode = self._server_mode()
+            with s.lock:
+                s.data["mode"] = mode
+                s.save()
+            self.wake.set()                        # the processor can prepare the minutes now
             return True
         if not sv["opened"]:
             self.client.open_session(s.id)
@@ -580,7 +672,12 @@ class Delivery:
                 break
             for track, digest in seg["sha256"].items():
                 if track not in seg["uploaded"]:
-                    self.client.put_part(s.id, track, i, s.part(i, track), digest)
+                    if track == "canvas":
+                        layout = {"screen_size": s.data["screen_size"], "camera": s.data["camera"],
+                                  "freeze": seg.get("freeze", [])}
+                        self.client.put_part(s.id, track, i, s.raw_dir / seg["raw"], digest, canvas=layout)
+                    else:
+                        self.client.put_part(s.id, track, i, s.part(i, track), digest)
                     with s.lock:
                         seg["uploaded"].append(track)
                         s.save()
@@ -588,11 +685,11 @@ class Delivery:
         if s.data["state"] != "archived" or sv["completed"]:
             return False
         segs = s.data["segments"]
-        if any(set(x["sha256"]) - set(x["uploaded"]) for x in segs):
+        if any(not x["processed"] or set(x["sha256"]) - set(x["uploaded"]) for x in segs):
             return False
         n = len(segs)
         meta = session_document(s)
-        state = self.client.complete(s.id, meta, {t: n for t in s.tracks()}, self._activity_for_server(s))
+        state = self.client.complete(s.id, meta, {t: n for t in s.upload_tracks()}, self._activity_for_server(s))
         while state == "assembling":
             time.sleep(2)
             st = self.client.status(s.id)

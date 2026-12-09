@@ -76,38 +76,77 @@ def begin(d: delivery.Delivery, archive: Path, camera=True):
                    (1920, 1152), True, archive, {"device_id": "flex3-light-test"})
 
 
+class RecordingClient(ServerClient):
+    """A client that notes every part it sends, with a hash of what it read from disk; `fail` makes every call
+    after the first canvas minute fail as if the app had crashed."""
+
+    def __init__(self, *args, about: dict | None = None, fail_after_first: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sent, self._about, self.fail_after_first = [], about, fail_after_first
+
+    def about(self):
+        return self._about if self._about is not None else super().about()
+
+    def _call(self, *args, **kwargs):
+        if self.fail_after_first and any(p[0] == "canvas" for p in self.sent):
+            raise OSError("the app ended")
+        return super()._call(*args, **kwargs)
+
+    def put_part(self, sid, track, index, path, sha256, canvas=None):
+        super().put_part(sid, track, index, path, sha256, canvas)
+        self.sent.append((track, index, delivery.sha256(path), sha256, canvas))
+
+
+def put(s: delivery.Session, segment: Path) -> None:
+    """OBS has written and closed a segment."""
+    (s.raw_dir / segment.name).write_bytes(segment.read_bytes())
+    os.utime(s.raw_dir / segment.name, (time.time() - 10,) * 2)
+
+
 def test_session_is_archived_and_delivered(tmp_path, server, segments):
+    """With a server that splits (since 2026-12-08), every minute goes up as OBS wrote it, with its freeze spans,
+    nothing is encoded here, and the archive holds the minutes joined as a backup."""
     url, data = server
-    d = delivery.Delivery(tmp_path / "raw", ServerClient(url, TOKEN)).start()
+    client = RecordingClient(url, TOKEN)
+    d = delivery.Delivery(tmp_path / "raw", client).start()
     s = begin(d, tmp_path / "archive")
     assert s.id.startswith("20") and "_digitalisierung-und-programmierung_" in s.id
     # OBS writes the first two segments; the second is still open, so only the first is processed
     for f in segments[:2]:
-        (s.raw_dir / f.name).write_bytes(f.read_bytes())
-        os.utime(s.raw_dir / f.name, (time.time() - 10,) * 2)
+        put(s, f)
     s.add_span(1.0, 1.5)
+    s.add_private(2.5, 4.0)                          # over the border of the first two minutes
     wait_for(lambda: s.data["segments"] and s.data["segments"][0]["processed"])
     time.sleep(1)
-    assert len(s.data["segments"]) == 1
-    wait_for(lambda: len(s.data["segments"][0]["uploaded"]) == 3)       # uploaded while still recording
-    (s.raw_dir / segments[2].name).write_bytes(segments[2].read_bytes())
-    os.utime(s.raw_dir / segments[2].name, (time.time() - 10,) * 2)
+    assert len(s.data["segments"]) == 1 and s.data["mode"] == "canvas"
+    assert not s.parts_dir.exists()                  # nothing split on this computer
+    wait_for(lambda: s.data["segments"][0]["uploaded"] == ["canvas"])   # uploaded while still recording
+    put(s, segments[2])
     d.stop(s, save=True)
     wait_for(lambda: s.data["state"] == "done")
     a = s.data["archive"]
     local = Path(a["session_folder"])                # one folder per recording in the archive
     assert local == tmp_path / "archive" / f"{s.id[:10]} - Schleifen"
     wait_for(lambda: (local / delivery.CONFIRMED).exists())   # the server holds it: the local copy may go in 7 days
-    assert sorted(p.name for p in local.iterdir()) == ["camera.mp4", "confirmed.json", "recording.mp4", "screen.mp4",
-                                                       "session.json"]
+    assert sorted(p.name for p in local.iterdir()) == ["canvas.mkv", "confirmed.json", "session.json"]
     assert json.loads((local / delivery.CONFIRMED).read_text(encoding="utf-8"))["server"] == url
-    for name in ("screen.mp4", "camera.mp4", "recording.mp4"):
-        assert abs(split.duration(local / name) - 9) < 0.5
+    assert abs(split.duration(local / "canvas.mkv") - 9) < 0.5   # as long as the minutes together
     local_meta = json.loads((local / "session.json").read_text(encoding="utf-8"))
-    assert local_meta["session_id"] == s.id and local_meta["duration_sec"] == 9
-    assert local_meta["tracks"] == [{"file": "screen.mp4", "kind": "screen"}, {"file": "camera.mp4", "kind": "camera"}]
-    folder = data / "sessions" / s.id
-    assert sorted(p.name for p in folder.iterdir()) == ["camera.mp4", "recording.mp4", "screen.mp4", "session.json"]
+    assert local_meta["session_id"] == s.id and local_meta["duration_sec"] == 9 and "tracks" not in local_meta
+    assert local_meta["canvas"]["file"] == "canvas.mkv" and local_meta["canvas"]["camera"] is True
+    assert local_meta["canvas"]["freeze"] == [[1.0, 1.5], [2.5, 4.0]]
+    # every minute went up unchanged, once, with the spans that fall into it
+    assert [(t, i) for t, i, *_ in client.sent] == [("canvas", 0), ("canvas", 1), ("canvas", 2)]
+    for (_, i, read, declared, layout), f in zip(client.sent, segments):
+        assert read == declared == delivery.sha256(f)
+        assert layout["screen_size"] == [1920, 1152] and layout["camera"] is True
+    first, second, third = (c[4]["freeze"] for c in client.sent)
+    d0 = s.data["segments"][0]["duration"]
+    assert first == [[1.0, 1.5], [2.5, round(d0, 3)]]
+    assert second == [[0.0, round(4.0 - d0, 3)]] and third == []
+    folder = data / "sessions" / s.id               # activity.json: the privacy span, for the cut
+    assert sorted(p.name for p in folder.iterdir()) == ["activity.json", "camera.mp4", "recording.mp4", "screen.mp4",
+                                                        "session.json"]
     meta = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     assert meta["status"] == "unassigned" and meta["duration_sec"] == 9 and meta["course_name"].startswith("Digital")
     assert abs(split.duration(folder / "recording.mp4") - 9) < 0.5
@@ -121,7 +160,7 @@ def test_discard_deletes_on_the_server(tmp_path, server, segments):
     for f in segments[:2]:
         (s.raw_dir / f.name).write_bytes(f.read_bytes())
         os.utime(s.raw_dir / f.name, (time.time() - 10,) * 2)
-    wait_for(lambda: s.data["segments"] and len(s.data["segments"][0]["uploaded"]) == 2)
+    wait_for(lambda: s.data["segments"] and s.data["segments"][0]["uploaded"] == ["canvas"])
     assert (data / "incoming" / s.id).exists()
     d.stop(s, save=False)
     wait_for(lambda: s.data["state"] == "done")
@@ -198,11 +237,55 @@ def test_unreachable_server_keeps_everything_and_resumes(tmp_path, server, segme
     d.stop(s, save=True)
     wait_for(lambda: s.data["state"] == "archived")
     time.sleep(3)
-    assert d.server_error and s.folder.exists()     # archive written, parts kept for later
+    # which server it is was never known: nothing split, the minutes joined into the archive and kept for later
+    assert d.server_error and s.data["mode"] is None and not s.parts_dir.exists()
+    assert (s.raw_dir / segments[0].name).exists()
+    assert Path(s.data["archive"]["screen"]).name == "canvas.mkv"
     # next start of the app, now with the server reachable
     d2 = delivery.Delivery(tmp_path / "raw", ServerClient(url, TOKEN)).start()
     wait_for(lambda: (data / "sessions" / s.id / "session.json").exists())
     wait_for(lambda: not s.folder.exists())
+
+
+def test_an_older_server_gets_the_three_tracks(tmp_path, server, segments):
+    """A server from before 2026-12-08 does not list "canvas": the app splits as before."""
+    url, data = server
+    client = RecordingClient(url, TOKEN, about={"name": "flex3", "version": "0.2.3"})
+    d = delivery.Delivery(tmp_path / "raw", client).start()
+    s = begin(d, tmp_path / "archive", camera=False)
+    for f in segments[:2]:
+        put(s, f)
+    d.stop(s, save=True)
+    wait_for(lambda: s.data["state"] == "done")
+    assert s.data["mode"] == "tracks"
+    assert sorted((t, i) for t, i, *_ in client.sent) == [("mix", 0), ("mix", 1), ("screen", 0), ("screen", 1)]
+    local = Path(s.data["archive"]["session_folder"])
+    wait_for(lambda: (local / delivery.CONFIRMED).exists())
+    assert sorted(p.name for p in local.iterdir()) == ["confirmed.json", "recording.mp4", "screen.mp4", "session.json"]
+    assert sorted(p.name for p in (data / "sessions" / s.id).iterdir()) == ["recording.mp4", "screen.mp4",
+                                                                            "session.json"]
+
+
+def test_upload_resumes_after_a_crash(tmp_path, server, segments):
+    """The app ends after the first minute went up: the next start sends the others and completes."""
+    url, data = server
+    client = RecordingClient(url, TOKEN, fail_after_first=True)
+    d = delivery.Delivery(tmp_path / "raw", client).start()
+    s = begin(d, tmp_path / "archive", camera=False)
+    for f in segments:
+        put(s, f)
+    d.stop(s, save=True)
+    wait_for(lambda: s.data["state"] == "archived" and all(x["processed"] for x in s.data["segments"]))
+    wait_for(lambda: d.server_error)
+    assert [x["uploaded"] for x in s.data["segments"]] == [["canvas"], [], []]
+    again = RecordingClient(url, TOKEN)
+    delivery.Delivery(tmp_path / "raw", again).start()
+    wait_for(lambda: not s.folder.exists())
+    assert [(t, i) for t, i, *_ in again.sent] == [("canvas", 1), ("canvas", 2)]
+    folder = data / "sessions" / s.id
+    assert abs(split.duration(folder / "recording.mp4") - 9) < 0.5
+    local = Path(s.data["archive"]["session_folder"])
+    assert abs(split.duration(local / "canvas.mkv") - 9) < 0.5
 
 
 def test_a_recording_starts_unreleased():
