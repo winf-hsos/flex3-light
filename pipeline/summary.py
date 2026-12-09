@@ -188,8 +188,10 @@ def run(folder: Path, client, progress: Callable[[str], None] | None = None) -> 
     say("Die Zusammenfassung wird gesetzt …")
     data = pages(meta, title, made.get("duration", 0.0), chapters, texts)
     work = Path(tempfile.mkdtemp(prefix="flex3-summary-"))
+    # the PDF is written next to its target: the temp folder may be on another disk, and os.replace
+    # cannot move across disks (Errno 18 on the server, where /tmp and /data differ)
+    part = folder / "summary.pdf.part"
     try:
-        part = work / "summary.pdf"
         fit = typeset(data, part, work)
         try:
             files.retry(lambda: os.replace(part, folder / "summary.pdf"), tries=5)
@@ -197,6 +199,7 @@ def run(folder: Path, client, progress: Callable[[str], None] | None = None) -> 
             raise RuntimeError("summary.pdf ist gerade geöffnet. Schließ sie und versuch es erneut.") from None
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        part.unlink(missing_ok=True)
     report = {"created": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
               "signature": made.get("signature"), "model": getattr(client, "model", ""),
               "fit": fit, **texts}

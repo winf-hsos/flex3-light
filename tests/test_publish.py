@@ -172,3 +172,33 @@ def test_a_package_has_a_folder_for_each_video(tmp_path):
     assert not publish.current(folder)                     # is packed again
     files.write_json(folder / "publish.json", {**report, "files": names})
     assert publish.current(folder)
+
+
+def test_the_summary_pdf_is_written_next_to_its_target(tmp_path, monkeypatch):
+    """On the server /tmp is another disk than /data; os.replace cannot move across disks (Errno 18,
+    2026-12-09). The PDF is therefore set beside summary.pdf, never in the temp folder."""
+    import json, os
+    from pipeline import summary
+    folder = tmp_path / "session"
+    folder.mkdir()
+    (folder / "render.json").write_text(json.dumps({"files": ["edited.de.vtt"], "duration": 60}), encoding="utf-8")
+    (folder / "edited.de.vtt").write_text("WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nHallo zusammen\n", encoding="utf-8")
+    for name in ("session.json", "edit.json", "chapters.json"):
+        (folder / name).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(summary, "ask", lambda client, text: {})
+    monkeypatch.setattr(summary, "pages", lambda *a: {})
+    written = []
+    monkeypatch.setattr(summary, "typeset", lambda data, out, work: (written.append(out), out.write_bytes(b"%PDF"), [])[2])
+    real = os.replace
+    def across_disks(src, dst):
+        if Path(src).parent != Path(dst).parent:
+            raise OSError(18, "Invalid cross-device link")
+        real(src, dst)
+    monkeypatch.setattr(summary.os, "replace", across_disks)
+    try:
+        summary.run(folder, client=None)
+    except Exception:
+        pass                                   # what comes after the PDF is not this test's matter
+    assert written and written[0].parent == folder
+    assert (folder / "summary.pdf").read_bytes() == b"%PDF"
+    assert not (folder / "summary.pdf.part").exists()
