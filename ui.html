@@ -3202,13 +3202,20 @@
 
   // ---------------------------------------------------------------- recording bar and status
   let lastConnection = "";
+  let lastAbout = null;                 // the server's name and version as the settings card shows them
   function showConnection(st) {
     if (lastConnection && lastConnection !== st.connection) api().data().then(d => { fillServer(d.server); fillServerCard(d.server); });
     lastConnection = st.connection;
     const c = $("conn"), [text, title] = CONNECTION[st.connection] || ["", ""];
     c.className = "conn " + st.connection;
     c.textContent = text;
-    if (st.server) showServerId(st.server.name, st.server.version);
+    if (st.server) {
+      showServerId(st.server.name, st.server.version);
+      // name and version arrive after the start and change with the server's updates; the card follows
+      const about = st.server.name + " " + st.server.version;
+      if (lastAbout !== null && lastAbout !== about) api().data().then(d => fillServer(d.server));
+      lastAbout = about;
+    }
     c.title = title + (st.profile_pending && st.connection === "offline" ? ". Geänderte Module warten auf die Übertragung." : "")
       + (st.profile_status === "no-profile" ? ". Dieser Zugang hat am Server kein Profil, die Module bleiben lokal." : "");
   }
