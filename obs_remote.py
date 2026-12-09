@@ -9,14 +9,17 @@ by hand. OBS listens on 127.0.0.1:4455.
 from __future__ import annotations
 
 import base64
+import ctypes
 import hashlib
 import json
 import os
 import secrets
 import subprocess
+import sys
 import time
 import uuid
 import winreg
+from contextlib import contextmanager
 from pathlib import Path
 
 from websockets.sync.client import connect
@@ -91,6 +94,26 @@ def is_running() -> bool:
     return b"obs64.exe" in r.stdout
 
 
+@contextmanager
+def _plain_dll_search():
+    """Start a program with the DLL search of one started from Explorer.
+
+    In the built app, PyInstaller's bootloader points this process's DLL search at the `_internal` folder
+    (SetDllDirectory), and a child process inherits that. OBS, started by FLEX3 Light, then loaded msvcp140.dll from
+    `_internal` instead of Windows' own and kept it open after FLEX3 Light had ended, so an update could not remove
+    the old program folder (2026-12-08). Reset for the moment of the start, then put back."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    if not (getattr(sys, "frozen", False) and bundle and os.name == "nt"):
+        yield
+        return
+    kernel32 = ctypes.windll.kernel32
+    kernel32.SetDllDirectoryW(None)
+    try:
+        yield
+    finally:
+        kernel32.SetDllDirectoryW(bundle)
+
+
 def start(profile: str | None = None, collection: str | None = None, timeout: float = 30.0) -> None:
     """Start OBS minimized to the tray unless it is already running, then wait for the websocket."""
     running = is_running()
@@ -103,7 +126,8 @@ def start(profile: str | None = None, collection: str | None = None, timeout: fl
         if collection:
             args += ["--collection", collection]
         # OBS needs its own folder as working directory, otherwise it cannot find its locale files.
-        subprocess.Popen(args, cwd=str(exe.parent))
+        with _plain_dll_search():
+            subprocess.Popen(args, cwd=str(exe.parent))
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:

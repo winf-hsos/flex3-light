@@ -125,6 +125,60 @@ def test_finish_puts_the_old_version_back_when_copying_fails(tmp_path, monkeypat
     assert started == [program / updates.EXE]       # the old one, put back, starts again
 
 
+def test_finish_goes_around_an_old_folder_a_program_still_holds(tmp_path, monkeypatch):
+    # 2026-12-08: OBS, started by the old FLEX3 Light, held msvcp140.dll in the `.alt` of the update before, so the
+    # next update could neither remove it nor, afterwards, put the old version back.
+    program = old_program(tmp_path)
+    held = tmp_path / f"{updates.NAME}.alt"
+    (held / "_internal").mkdir(parents=True)
+    (held / "_internal" / "msvcp140.dll").write_text("held")
+    staged = updates.stage(make_zip(tmp_path / "new.zip", "0.3.0"), program)
+    real_rmtree = updates.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path) == held:
+            if kwargs.get("ignore_errors"):
+                return
+            raise PermissionError(5, "Zugriff verweigert", str(held / "_internal" / "msvcp140.dll"))
+        return real_rmtree(path, *args, **kwargs)
+    monkeypatch.setattr(updates.shutil, "rmtree", rmtree)
+    monkeypatch.setattr(updates.time, "sleep", lambda s: None)
+    started = []
+    report = updates.finish(program, after=0, previous="0.2.0", me=staged, start=started.append,
+                            folder=tmp_path / "home", wait=1)
+    assert report["ok"], report
+    assert (program / updates.EXE).read_text() == "exe 0.3.0"
+    assert (held / "_internal" / "msvcp140.dll").exists()             # left for clean_up
+    assert not (tmp_path / f"{updates.NAME}.alt2").exists()           # this update's old folder is gone
+    assert started == [program / updates.EXE]
+
+    monkeypatch.setattr(updates.shutil, "rmtree", real_rmtree)         # OBS has ended meanwhile
+    (tmp_path / f"{updates.NAME}.alt3").mkdir()
+    (tmp_path / f"{updates.NAME}.alternative").mkdir()                 # not ours
+    updates.clean_up(program, tries=1)
+    assert not held.exists() and not (tmp_path / f"{updates.NAME}.alt3").exists()
+    assert (tmp_path / f"{updates.NAME}.alternative").exists() and (program / updates.EXE).exists()
+
+
+def test_obs_starts_without_the_dll_folder_of_the_built_app(monkeypatch):
+    obs_remote = pytest.importorskip("obs_remote")
+    calls = []
+
+    class Kernel32:
+        def SetDllDirectoryW(self, path):
+            calls.append(path)
+    monkeypatch.setattr(obs_remote.ctypes, "windll", type("W", (), {"kernel32": Kernel32()})(), raising=False)
+    with obs_remote._plain_dll_search():
+        calls.append("start")
+    assert calls == ["start"]                                          # from source nothing changes
+    monkeypatch.setattr(obs_remote.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(obs_remote.sys, "_MEIPASS", r"C:\FLEX3 Light\_internal", raising=False)
+    calls.clear()
+    with obs_remote._plain_dll_search():
+        calls.append("start")
+    assert calls == [None, "start", r"C:\FLEX3 Light\_internal"]
+
+
 def test_install_hands_over_with_the_arguments_command_reads(tmp_path, monkeypatch):
     """The old program starts the new one with --finish-update; the new one must read exactly that."""
     program = old_program(tmp_path)

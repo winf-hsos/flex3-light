@@ -17,7 +17,8 @@ protection quarantines (SentinelOne at the university, 2026-11-16); only FLEX3 L
 4. `hand_over` starts the new exe with `--finish-update`, and the running app ends.
 5. `finish`, in the new program, waits until the old one has ended, moves the contents of the program folder to
    `<folder>.alt`, copies itself into the program folder, deletes `<folder>.alt` and starts the program again. If
-   anything fails, the old contents are put back and started. The folder itself is never renamed, since Windows
+   anything fails, the old contents are put back and started. Where a `<folder>.alt` of an earlier update is still
+   held by some program, the next free `<folder>.altN` is used instead. The folder itself is never renamed, since Windows
    refuses that while a console or Explorer has it open, so a FLEX3 Light pinned to the taskbar starts the new one.
 6. At the next start `clean_up` removes `<folder>.neu`, and `take_report` says how it went.
 
@@ -27,6 +28,7 @@ it by hand. Adapted from Markwise's src/markwise/updates.py.
 """
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import logging
@@ -175,6 +177,31 @@ def staged_folder(program: Path) -> Path:
 
 def old_folder(program: Path) -> Path:
     return program.with_name(program.name + ".alt")
+
+
+def old_folders(program: Path) -> list[Path]:
+    """`<folder>.alt` and the `<folder>.alt2`, `.alt3` … an update falls back to while an earlier one cannot go."""
+    name = program.name + ".alt"
+    return sorted(p for p in program.parent.glob(glob.escape(name) + "*")
+                  if p.is_dir() and (p.name == name or p.name[len(name):].isdigit()))
+
+
+def _free_old_folder(program: Path, tries: int = 6) -> Path:
+    """An empty, new `<folder>.alt` to move the old contents into. A leftover of an earlier update is removed; where
+    that fails, because a program still holds one of its files (OBS, started by the old FLEX3 Light, had loaded
+    msvcp140.dll from it on 2026-12-08), the next free `<folder>.altN` is taken and `clean_up` tries again later."""
+    old = old_folder(program)
+    if old.exists():
+        try:
+            _retry(lambda: shutil.rmtree(old), tries=tries)
+        except OSError as exc:
+            logger.warning("update: %s cannot be removed yet (%s), using another folder", old, exc)
+            n = 2
+            while (candidate := old.with_name(f"{old.name}{n}")).exists():
+                n += 1
+            old = candidate
+    old.mkdir()
+    return old
 
 
 # --- fetching ------------------------------------------------------------------------------------
@@ -359,7 +386,7 @@ def finish(program: Path, after: int, previous: str, me: Path | None = None, sta
     process `after` has ended, and start it; on failure put the old contents back and start them. Returns the report
     it leaves in `folder` (the app's folder in %APPDATA%)."""
     me = me or Path(sys.executable).resolve().parent
-    old = old_folder(program)
+    old: Path | None = None
     start = start or (lambda exe: subprocess.Popen([str(exe)], cwd=str(exe.parent), close_fds=True,
                                                    creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)))
     report = {"from": previous, "to": __version__, "ok": False, "error": ""}
@@ -368,9 +395,7 @@ def finish(program: Path, after: int, previous: str, me: Path | None = None, sta
         if not _wait_for_end(after, wait):
             raise UpdateError("update_busy", f"{NAME} {previous} hat sich nicht binnen {wait:.0f} Sekunden beendet")
         ended = True
-        if old.exists():
-            _retry(lambda: shutil.rmtree(old))
-        old.mkdir()
+        old = _free_old_folder(program)
         for child in sorted(program.iterdir()):
             _retry(lambda child=child: os.rename(child, old / child.name))
             moved.append(child.name)
@@ -385,12 +410,12 @@ def finish(program: Path, after: int, previous: str, me: Path | None = None, sta
                     shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
             for name in moved:
                 _retry(lambda name=name: os.rename(old / name, program / name))
-            if old.exists():
-                old.rmdir()
+            if old is not None and old.exists():
+                old.rmdir()                       # made by this update, so empty once everything is back
         except OSError as again:
             report["error"] += f"; die alte Fassung zurückzulegen ist ebenfalls fehlgeschlagen: {again}"
-    if report["ok"]:
-        shutil.rmtree(old, ignore_errors=True)
+    if report["ok"] and old is not None:
+        shutil.rmtree(old, ignore_errors=True)    # what a program still holds stays for `clean_up`
     write_report(report, folder)
     # Started again, the new version or the old one put back, only once the old program has ended: with it still
     # running, a second window would only confuse.
@@ -428,7 +453,7 @@ def clean_up(program: Path | None = None, tries: int = 30) -> None:
     program = program or program_folder()
     if program is None:
         return
-    for folder in (staged_folder(program), old_folder(program)):
+    for folder in (staged_folder(program), *old_folders(program)):
         if folder.exists():
             try:
                 _retry(lambda folder=folder: shutil.rmtree(folder), tries=tries, pause=1.0)
