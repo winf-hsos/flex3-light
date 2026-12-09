@@ -1870,14 +1870,18 @@
   const UNPACKS = SERVER && window.top === window && "showDirectoryPicker" in window;
   async function publishOnServer(pack) {
     const id = selectedId, hint = $("publishHint");
+    const say = text => { hint.className = "cut-status"; hint.textContent = text; };
     let error = "", done = "", root = null;
+    $("publish").querySelectorAll(".cut-foot button").forEach(b => b.disabled = true);   // no second start
     try {
-      if (UNPACKS) root = await uploadFolder(false);    // first, while the click still counts for the browser
-      hint.className = "cut-status"; hint.textContent = pack ? "Das Paket entsteht …" : "Wird heruntergeladen …";
+      if (UNPACKS) root = await uploadFolder(false, say);   // first, while the click still counts for the browser
+      say(pack ? "Der Server stellt die Dateien zusammen. Bei langen Videos dauert das bis zu einer Minute …"
+               : "Wird heruntergeladen …");
       error = pack ? await api().publish(id) : "";
-      if (!error && root) done = await unpackPackage(id, root, text => { $("publishHint").textContent = text; });
+      if (!error && root) done = await unpackPackage(id, root, say);
       else if (!error) error = await fetchPackage(id);
     } catch (e) { error = e.name === "AbortError" ? "" : e.message; }  // AbortError: the folder dialog was closed
+    $("publish").querySelectorAll(".cut-foot button").forEach(b => b.disabled = false);
     $("publish").dataset.sig = ""; publishPlan.sig = "";
     await refreshDetail();
     const h = $("publishHint");
@@ -1896,20 +1900,37 @@
       };
     });
   }
-  async function uploadFolder(choose) {
+  // The browser's own dialogs take a moment to appear, and the page stands still meanwhile; each is
+  // therefore announced first (Nicolas, 2026-12-09).
+  const painted = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  async function uploadFolder(choose, say = () => {}) {
     let dir = null;
     if (!choose) try { dir = await handles("readonly", s => s.get("upload")); } catch (e) { }
-    if (dir && await dir.queryPermission({mode: "readwrite"}) !== "granted"
-        && await dir.requestPermission({mode: "readwrite"}) !== "granted") dir = null;
+    if (dir && await dir.queryPermission({mode: "readwrite"}) !== "granted") {
+      say("Der Browser fragt, ob diese Seite in deinem Speicherort „" + dir.name + "“ speichern darf …");
+      await painted();
+      if (await dir.requestPermission({mode: "readwrite"}) !== "granted") dir = null;
+    }
     if (!dir) {
-      dir = await window.showDirectoryPicker({id: "flex3-upload", mode: "readwrite", startIn: "documents"});
+      if (!choose && !await ask({title: "Wo sollen die Dateien hin?", confirm: "Ordner wählen",
+          text: "Der Browser öffnet gleich ein Fenster, in dem du einen Ordner auf deinem Rechner wählst, etwa einen "
+                + "Ordner „Opencast-Upload“. Darin legt FLEX3 je Semester und Modul einen Ordner an. Das Fenster kann ein "
+                + "paar Sekunden brauchen, bis es erscheint. Der Browser merkt sich die Wahl; ändern kannst du sie "
+                + "mit „Speicherort ändern“."}))
+        throw new DOMException("no folder chosen", "AbortError");
+      say("Das Fenster zur Ordnerwahl öffnet sich …");
+      await painted();
+      dir = await window.showDirectoryPicker({id: "flex3-upload", mode: "readwrite"});
       try { await handles("readwrite", s => s.put(dir, "upload")); } catch (e) { }
     }
     return dir;
   }
   async function chooseUploadFolder() {
     const h = $("publishHint");
-    try { await uploadFolder(true); h.className = "hint"; h.textContent = ""; showWhere(); }
+    try {
+      await uploadFolder(true, text => { h.className = "cut-status"; h.textContent = text; });
+      h.className = "hint"; h.textContent = ""; showWhere();
+    }
     catch (e) { if (e.name !== "AbortError") { h.className = "hint error"; h.textContent = e.message; } }
   }
   // the browser tells the page only the chosen folder's name, never its whole path
@@ -1925,9 +1946,11 @@
     const plan = await api().publish_plan(id);
     const term = await root.getDirectoryHandle(plan.term, {create: true});
     const target = await term.getDirectoryHandle(plan.module, {create: true});
+    const mb = n => (n / 1e6).toLocaleString("de-DE", {maximumFractionDigits: n < 1e7 ? 1 : 0});
     for (const [k, name] of plan.files.entries()) {         // "<video>/<file>": a folder for each video
-      progress(`Datei ${k + 1} von ${plan.files.length} …`);
       const parts = name.split("/"), base = parts.pop();
+      const step = `Datei ${k + 1} von ${plan.files.length} wird gespeichert: ${base}`;
+      progress(step + " …");
       const r = await fetch(`package/${encodeURIComponent(id)}/${name.split("/").map(encodeURIComponent).join("/")}`
                             + `?s=${encodeURIComponent(pageSession)}`);
       if (!r.ok) throw new Error(`${base} ließ sich nicht holen (Fehler ${r.status}).`);
@@ -1935,7 +1958,14 @@
         let dir = target;
         for (const part of parts) dir = await dir.getDirectoryHandle(part, {create: true});
         const file = await dir.getFileHandle(base, {create: true});
-        await r.body.pipeTo(await file.createWritable());   // written beside it and swapped in at the end
+        const size = Number(r.headers.get("Content-Length")) || 0;
+        let got = 0, shown = 0;
+        const count = new TransformStream({transform(chunk, out) {
+          got += chunk.byteLength;
+          if (size > 2e6 && got - shown > 2e6) { shown = got; progress(`${step}, ${mb(got)} von ${mb(size)} MB …`); }
+          out.enqueue(chunk);
+        }});
+        await r.body.pipeThrough(count).pipeTo(await file.createWritable());   // written beside it, swapped in at the end
       } catch (e) {
         // Edge and Chrome report a path longer than Windows allows (260 characters) as not found
         if (e.name !== "NotFoundError") throw e;
