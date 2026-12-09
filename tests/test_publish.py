@@ -176,7 +176,7 @@ def test_a_package_has_a_folder_for_each_video(tmp_path):
 
 def test_the_summary_pdf_is_written_next_to_its_target(tmp_path, monkeypatch):
     """On the server /tmp is another disk than /data; os.replace cannot move across disks (Errno 18,
-    2026-12-09). The PDF is therefore set beside summary.pdf, never in the temp folder."""
+    2026-12-09). The PDF is therefore set beside summary.pdf, never in the temp folder, and ends in .pdf for Typst."""
     import json, os
     from pipeline import summary
     folder = tmp_path / "session"
@@ -199,6 +199,6 @@ def test_the_summary_pdf_is_written_next_to_its_target(tmp_path, monkeypatch):
         summary.run(folder, client=None)
     except Exception:
         pass                                   # what comes after the PDF is not this test's matter
-    assert written and written[0].parent == folder
+    assert written and written[0].parent == folder and written[0].suffix == ".pdf"
     assert (folder / "summary.pdf").read_bytes() == b"%PDF"
-    assert not (folder / "summary.pdf.part").exists()
+    assert not (folder / "summary.part.pdf").exists()

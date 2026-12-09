@@ -190,7 +190,7 @@ def run(folder: Path, client, progress: Callable[[str], None] | None = None) -> 
     work = Path(tempfile.mkdtemp(prefix="flex3-summary-"))
     # the PDF is written next to its target: the temp folder may be on another disk, and os.replace
     # cannot move across disks (Errno 18 on the server, where /tmp and /data differ)
-    part = folder / "summary.pdf.part"
+    part = folder / "summary.part.pdf"             # Typst takes the format from the ending
     try:
         fit = typeset(data, part, work)
         try:
