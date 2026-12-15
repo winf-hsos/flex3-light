@@ -314,7 +314,11 @@ class MyRecordings(Recordings):
         if folder is None:
             return {"folder": "", "files": [], "package": True}
         meta = library.summary(folder)
-        return {"folder": "", "files": [packed for _, packed in publish.package_names(folder)], "package": True,
+        names = publish.package_names(folder)
+        # the folder of the long version, so the page can tell it from topic videos when it lets the
+        # lecturer choose what to download (2026-12-15)
+        main = next((packed.split("/")[0] for name, packed in names if name == "edited.mp4"), "")
+        return {"folder": "", "files": [packed for _, packed in names], "main": main, "package": True,
                 "term": meta["term"], "module": publish.clean(meta["module"]), "name": self.package_name(sid)}
 
     def publish(self, sid: str) -> str:

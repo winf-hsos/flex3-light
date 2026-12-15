@@ -451,6 +451,7 @@
   .programs { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 14px; align-items: center; font-size: 12.5px; }
   .programs select { font: inherit; font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
   .problems { margin: 0; padding: 8px 12px 8px 28px; background: var(--amber-soft); border-radius: 10px; color: #6b4d00; font-size: 12.5px; }
+  .publish-kinds { margin: 4px 0 10px; }
   .publish-files { margin: 0; padding-left: 18px; color: var(--slate); font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; }
   .cut-foot { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; }
   .privacy { display: grid; gap: 4px; }
@@ -1792,10 +1793,11 @@
   async function renderPublish(d) {
     const box = $("publish"), st = d.stations.publish, p = d.publish || {};
     const planSig = JSON.stringify([d.id, st, p.signature, (d.cut && d.cut.render || {}).signature, d.content && d.content.current]);
-    if (st === "open" && publishPlan.sig !== planSig) {
+    const planned = st === "open" || (UNPACKS && st === "done");   // after a download, to choose again
+    if (planned && publishPlan.sig !== planSig) {
       publishPlan = {id: d.id, sig: planSig, plan: await api().publish_plan(d.id)};
     }
-    const plan = st === "open" ? publishPlan.plan : null;
+    const plan = planned ? publishPlan.plan : null;
     const sig = JSON.stringify([st, p, plan]);
     if (box.dataset.sig === sig) return;
     box.dataset.sig = sig;
@@ -1819,6 +1821,28 @@
           + "in den Ordner, aus dem du sie hochlädst, je Video in einem Ordner mit Datum und Titel.";
       return;
     }
+    // checkboxes for the kinds of files this recording has, and the files they choose
+    const choice = () => {
+      const kinds = el("div", "kinds publish-kinds"), ul = el("ul", "publish-files");
+      const show = () => {
+        const chosen = plan.files.filter(n => wantedFile(n, plan.main, downloadKinds()));
+        ul.replaceChildren(...chosen.map(n => el("li", "", n.replaceAll("/", "\\"))));
+        if (!chosen.length) ul.appendChild(el("li", "hint", "Nichts ausgewählt."));
+      };
+      for (const kind of presentKinds(plan.files, plan.main)) {
+        const label = el("label", "check"), check = el("input");
+        check.type = "checkbox"; check.checked = downloadKinds().includes(kind);
+        check.onchange = () => {
+          const now = downloadKinds().filter(k => k !== kind);
+          localStorage.setItem(DOWNLOAD_KEY, JSON.stringify(check.checked ? [...now, kind] : now));
+          show();
+        };
+        label.append(check, " " + DOWNLOAD_KINDS[kind]);
+        kinds.appendChild(label);
+      }
+      show();
+      return [kinds, ul];
+    };
     const foot = el("div", "cut-foot");
     const intoFolder = window.top !== window || UNPACKS;        // the old app's frame, or a browser that can
     const change = () => UNPACKS ? [button("link", "Speicherort ändern", chooseUploadFolder)] : [];
@@ -1831,15 +1855,16 @@
     if (SERVER && st === "done") {
       note.textContent = `Am ${fmtDate(p.published)} heruntergeladen` + (intoFolder ? ", an deinen Speicherort." : " als Paket.")
         + " Damit ist die Aufnahme zum Veröffentlichen im Kurs freigegeben.";
-      box.appendChild(list(Object.values(p.files || {}).sort()));
+      if (UNPACKS && plan) box.append(el("p", "hint", "Was beim erneuten Herunterladen kommt:"), ...choice());
+      else box.appendChild(list(Object.values(p.files || {}).sort()));
       where();
       foot.append(button("btn primary", "Erneut herunterladen", () => publishOnServer(false)), ...change());
     } else if (SERVER) {
       note.textContent = (p.signature ? "Das Video wurde seit dem letzten Herunterladen neu gerendert. " : "")
-        + (!plan ? "…" : UNPACKS ? "Diese Dateien kommen an deinen Speicherort:"
+        + (!plan ? "…" : UNPACKS ? "Wähle aus, was an deinen Speicherort kommt:"
                        : intoFolder ? `Diese Dateien kommen an deinen Speicherort, unter ${plan.term}\\${plan.module}:`
                                     : `Diese Dateien kommen in die Datei ${plan.name}:`);
-      if (plan) box.appendChild(list(plan.files));
+      if (plan) box.append(...(UNPACKS ? choice() : [list(plan.files)]));
       where();
       if (d.content && !d.content.current)
         box.appendChild(el("p", "hint", "Die Zusammenfassung ist noch nicht fertig. Sie kommt dazu, wenn du danach erneut herunterlädst."));
@@ -1868,10 +1893,41 @@
   // without access to folders downloads the zip file, and the app of before 2026-11-25 is asked
   // through its frame
   const UNPACKS = SERVER && window.top === window && "showDirectoryPicker" in window;
+  // What to download, by kind of file (Nicolas, 2026-12-15): usually only the long version and its
+  // subtitles. The choice stays in this browser. Names in the package are "<video>/<file>"; plan.main
+  // is the long version's folder, every other folder holds a topic video or a clip.
+  const DOWNLOAD_KEY = "flex3-download-kinds";
+  const DOWNLOAD_KINDS = {main: "Gesamtvideo", vtt: "Untertitel (VTT)", burned: "Video mit Untertiteln im Bild",
+                          summary: "Zusammenfassung (PDF)", topics: "Themenvideos und Ausschnitte"};
+  function downloadKinds() {
+    try { const k = JSON.parse(localStorage.getItem(DOWNLOAD_KEY)); if (Array.isArray(k)) return k; } catch (e) { }
+    return ["main", "vtt"];
+  }
+  function fileKind(name, main) {
+    const cut = name.lastIndexOf("/"), dir = name.slice(0, cut), file = name.slice(cut + 1);
+    if (file === "Zusammenfassung.pdf") return "summary";
+    if (file.endsWith(".vtt")) return "vtt";
+    if (/^Video \(Untertitel [A-Z]{2}\)\.mp4$/.test(file)) return "burned";
+    return dir === main ? "main" : "topics";                    // a topic video, its preview image, its text
+  }
+  function wantedFile(name, main, kinds) {
+    const dir = name.slice(0, name.lastIndexOf("/"));
+    if (dir !== main && fileKind(name, main) !== "summary" && !kinds.includes("topics")) return false;
+    return kinds.includes(fileKind(name, main));
+  }
+  function presentKinds(names, main) {
+    const there = new Set(names.map(n => fileKind(n, main)));
+    return Object.keys(DOWNLOAD_KINDS).filter(k => there.has(k));
+  }
   async function publishOnServer(pack) {
     const id = selectedId, hint = $("publishHint");
     const say = text => { hint.className = "cut-status"; hint.textContent = text; };
     let error = "", done = "", root = null;
+    const ready = publishPlan.id === id && publishPlan.plan;
+    if (UNPACKS && ready && !ready.files.some(n => wantedFile(n, ready.main, downloadKinds()))) {
+      hint.className = "hint error"; hint.textContent = "Wähle oben aus, was heruntergeladen werden soll.";
+      return;
+    }
     $("publish").querySelectorAll(".cut-foot button").forEach(b => b.disabled = true);   // no second start
     try {
       if (UNPACKS) root = await uploadFolder(false, say);   // first, while the click still counts for the browser
@@ -1947,9 +2003,11 @@
     const term = await root.getDirectoryHandle(plan.term, {create: true});
     const target = await term.getDirectoryHandle(plan.module, {create: true});
     const mb = n => (n / 1e6).toLocaleString("de-DE", {maximumFractionDigits: n < 1e7 ? 1 : 0});
-    for (const [k, name] of plan.files.entries()) {         // "<video>/<file>": a folder for each video
+    const chosen = plan.files.filter(n => wantedFile(n, plan.main, downloadKinds()));
+    if (!chosen.length) throw new Error("Wähle oben aus, was heruntergeladen werden soll.");
+    for (const [k, name] of chosen.entries()) {             // "<video>/<file>": a folder for each video
       const parts = name.split("/"), base = parts.pop();
-      const step = `Datei ${k + 1} von ${plan.files.length} wird gespeichert: ${base}`;
+      const step = `Datei ${k + 1} von ${chosen.length} wird gespeichert: ${base}`;
       progress(step + " …");
       const r = await fetch(`package/${encodeURIComponent(id)}/${name.split("/").map(encodeURIComponent).join("/")}`
                             + `?s=${encodeURIComponent(pageSession)}`);
@@ -1973,7 +2031,8 @@
                         + `Wähle mit „Speicherort ändern“ einen Ordner nah am Laufwerk, etwa direkt unter C:\\, und lade erneut herunter.`);
       }
     }
-    return `Gespeichert in: ${root.name}\\${plan.term}\\${plan.module}`;
+    return `${chosen.length === 1 ? "Eine Datei" : chosen.length + " Dateien"} gespeichert in: `
+           + `${root.name}\\${plan.term}\\${plan.module}`;
   }
   function fetchPackage(id) {
     if (window.top === window) {
