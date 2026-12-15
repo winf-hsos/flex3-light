@@ -78,13 +78,17 @@ The recording is filed within seconds of stopping, even after three hours, becau
 
 What the page offers in detail is described in [docs/after-the-recording.md](docs/after-the-recording.md).
 
+### Downloading the finished videos
+
+In the step **Veröffentlichen** you tick what to download: the long version, its subtitles (VTT), the version with captions in the picture, the summary, the topic videos. The browser remembers the choice; it starts with the long version and its subtitles. **Herunterladen** hands the download to FLEX3 Light on your computer through a `flex3light:` link: the app fetches the files with its own connection into its download folder (**Einstellungen**, **Ablage**, **Downloads**), under term and module, and shows them in Explorer. The first time, the browser asks whether it may open FLEX3 Light. The app registers the link for the current user each time it starts (`downloads.py`); a copy run from source does not, so it never takes the links from the installed app. Without the app, **Im Browser speichern** (Edge, Chrome) writes the files into a folder you pick, and Firefox downloads them as one zip file.
+
 ## Settings
 
 **Einstellungen** in the app holds what belongs to this computer:
 
 - **Aufnahme**: leave out the taskbar, hide window switching, record the computer's own sound (a video you play, for instance) along with the microphone.
-- **Ablage**: the folders for recordings and raw files.
-- **Server**: connect, switch between connections, disconnect.
+- **Ablage**: the folders for recordings, raw files and downloads from the server.
+- **Server**: connect with a code, disconnect.
 - **Programm**: the version, the check for new versions and **Jetzt prüfen**.
 
 Everything about cut, videos and subtitles is set on the server's page (**Im Browser einstellen**).
@@ -149,6 +153,7 @@ It bundles ffmpeg from your `PATH` (or `--ffmpeg <ffmpeg.exe>`) and writes the f
 | `core.py` | Settings, device selection, recording state, hotkey handling |
 | `delivery.py` | Sessions with their manifest; background threads that process each one-minute segment, file the archive and upload to the server |
 | `server_client.py` | Client for the server's API, standard library only, with an optional bandwidth cap |
+| `downloads.py` | Downloads the server's page hands over through `flex3light:` links: the link scheme, a second start passing its link to the window, the chosen files into the download folder |
 | `pipeline/` | The steps after a recording, independent of the window, for the server to reuse: `audio.py` (pieces at pauses), `transcribe.py` (transcription with word timestamps), `subtitles.py` (WebVTT), `review.py` (unsure words and their correction), `edit.py` (the edit list `edit.json`), `cut_rules.py` (first cut proposals from rules), `screening.py` (the screening and the safety net for privacy before the agent: `overview.json`, `privacy.json`), `locks.py` (the hard privacy locks and whether the edit list hides them), `outline.py` (the outline of a recording from its overview: phases, topics, topic pieces in `outline.json`), `cut_tools.py` and `cut_agent.py` (the cut agent with its tools), `cut_stages.py` (version 2 of the cut agent: the fine cut section by section along the outline, with a fresh context each, and a closing round), `cut_review.py` (the check of a proposal on its rendered result: clipped words, the junctions heard again, the locks in sound and picture, the transitions read by a model, `review.json`, and one more round for the sections with findings), `llm.py` (our own message format with adapters for the language models, by default OpenAI `gpt-6.2-sol`), `ocr.py` (text with its position from RapidOCR, Windows' own OCR or Tesseract, for exact blurs and zooms), `timeline.py` and `render.py` (the approved list becomes videos), `cards.py` (title, chapter and closing cards, lower thirds), `style.py` (the look of all videos in one place: colors, fonts, logo, card lengths and fades, sounds, intro and outro, a setting of the server), `products.py` (the topic videos of the topic blocks and pieces: proposal in `products.json`, second approval, rendered from the long version), `languages.py` (subtitles in further languages, translated cue by cue, and versions with captions burned into the picture), `sounds.py` (the sounds, made once with ElevenLabs), `summary.py` (the one-page summary in German and English as PDF, with `prompts/summary.md` and `templates/summary.typ`), `publish.py` (moves the finished files to the upload folder under Opencast names and records them in `publish.json`) |
 | `pipeline_runner.py` | Queue that runs the pipeline on filed recordings, only while nothing is recorded |
 | `credentials.py`, `services.py` | API keys in the Windows Credential Manager, and the check whether a key works |

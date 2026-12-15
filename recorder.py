@@ -26,7 +26,8 @@ import webview
 # inside it must stay a click.
 webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
 
-from core import APP_DIR, Core, save_settings
+from core import APP_DIR, LINK_DIR, Core, save_settings
+import downloads
 import updates
 
 LOG_FILE = APP_DIR / "flex3-light.log"
@@ -126,7 +127,8 @@ class Api:
         self._core.delete_module(eid)
 
     def folder(self, kind):
-        current = {"archive_dir": self._core.archive, "raw_dir": self._core.raw_dir}[kind]
+        current = {"archive_dir": self._core.archive, "raw_dir": self._core.raw_dir,
+                   "download_dir": self._core.download_dir}[kind]
         picked = self._window.create_file_dialog(webview.FOLDER_DIALOG, directory=str(current))
         if picked:
             self._core.set_folder(kind, picked[0] if isinstance(picked, (list, tuple)) else picked)
@@ -363,9 +365,17 @@ def lecture_recorder_running() -> bool:
 
 
 def main(test_func=None) -> None:
+    link = downloads.link_in(sys.argv)            # started by a flex3light: link of the server's page
+    if link:
+        downloads.hand_over(LINK_DIR, link)       # for the window that runs, or this one once it does
     if not single_instance():
         return
     start_error_log()
+    if downloads.command():
+        try:
+            downloads.register(downloads.command())   # the link scheme follows the app if it moves
+        except OSError:
+            logging.getLogger("flex3-light").warning("flex3light: links could not be registered", exc_info=True)
     if lecture_recorder_running():
         ctypes.windll.user32.MessageBoxW(None, "Der Lecture Recorder läuft gerade. Beide Programme steuern "
                                          "dasselbe OBS, bitte ihn zuerst schließen.", TITLE, 0x30)
@@ -381,6 +391,8 @@ def main(test_func=None) -> None:
                                    frameless=True, on_top=False, background_color="#f6f8fa", easy_drag=False)
     api._window = window
     core.on_question = window.restore         # stopped by hotkey while minimized: show the question
+    core.on_front = window.restore            # a download from the server's page shows its progress
+    threading.Thread(target=core.watch_links, daemon=True, name="links").start()
     core.on_capture = capture_exclusion       # hidden from capture only while recording
     # Closed by Windows (Alt+F4, taskbar) during a recording: keep it, like the close button does,
     # instead of leaving OBS recording with nobody to stop it.

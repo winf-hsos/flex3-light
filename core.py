@@ -33,6 +33,7 @@ import obs_remote as remote
 import obs_scene as scene
 import delivery as delivery_mod
 import device_watch
+import downloads
 from delivery import Delivery, recycle
 from hotkeys import HOTKEY_PAUSE, HOTKEY_PRIVATE, GlobalKeys
 from lecturer_profile import Profile, seed_entries
@@ -46,6 +47,8 @@ SETTINGS_FILE = APP_DIR / "settings.json"
 PROFILE_FILE = APP_DIR / "profile.json"
 DEFAULT_ARCHIVE = Path.home() / "Videos" / "Lectures"
 DEFAULT_RAW = Path.home() / "Videos" / "flex3-light-raw"   # best outside any cloud-synced folder
+DEFAULT_DOWNLOADS = Path.home() / "Videos" / "FLEX3 Light"   # what the app downloads for the lecturer
+LINK_DIR = APP_DIR / "links"              # flex3light: links a second start leaves for the window (downloads.py)
 
 # The recorded picture lags the time OBS reports by about 0.55 s (encoding and muxing),
 # measured on 2026-10-09: switcher visible 3.73 to 4.83 s, computed 3.02 to 4.61 s.
@@ -213,6 +216,7 @@ class Core:
         self.settings = load_settings()
         self.archive = Path(self.settings.get("archive_dir") or DEFAULT_ARCHIVE)
         self.raw_dir = Path(self.settings.get("raw_dir") or DEFAULT_RAW)
+        self.download_dir = Path(self.settings.get("download_dir") or DEFAULT_DOWNLOADS)
         self.term = semester(dt.date.today())
         self.module = self.settings.get("module", "")
         self.topic = ""
@@ -234,6 +238,7 @@ class Core:
         self.asking = False                       # stopped by the user, waiting for "save or discard"
         self.on_question = lambda: None           # set by the UI: bring the window back for the question
         self.on_capture = lambda exclude: None    # set by the UI: hide its window from capture while recording
+        self.on_front = lambda: None              # set by the UI: show the window, e.g. after a download
         self.message, self.message_kind = "", "info"
         self.obs_state = {"paused": False, "time": "00:00:00"}
         self.screen_size = (scene.FIELD_W, scene.FIELD_H)
@@ -327,6 +332,7 @@ class Core:
                 "module": self.module,
                 "devices": {k: [n for n, _ in v] for k, v in self.devices.items()},
                 "choice": dict(self.choice), "archive_dir": str(self.archive), "raw_dir": str(self.raw_dir),
+                "download_dir": str(self.download_dir),
                 "options": dict(self.options), "cut": self.cut_settings(), "after_recording": self.after_recording(),
                 "server": self.server_info()}
 
@@ -406,6 +412,10 @@ class Core:
             self.save()
 
     def set_folder(self, kind: str, path: str) -> None:
+        if kind == "download_dir" and path:           # touches no recording
+            self.download_dir = Path(path)
+            self.save()
+            return
         if self.session is not None or self.delivery.busy() or not path:
             return
         if kind == "archive_dir":
@@ -577,7 +587,7 @@ class Core:
     def save(self) -> None:
         self.settings.update({"module": self.module, **{k: v for k, v in self.wanted.items() if v},
                               "archive_dir": str(self.archive),
-                              "raw_dir": str(self.raw_dir), **self.options})
+                              "raw_dir": str(self.raw_dir), "download_dir": str(self.download_dir), **self.options})
         save_settings(self.settings)
 
     # ---------------------------------------------------------- commands
@@ -764,6 +774,53 @@ class Core:
             url += "&page=" + page
         webbrowser.open(url)
         return ""
+
+    # ---------------------------------------------------------- downloads asked for by the server's page
+
+    def watch_links(self) -> None:
+        """Take the flex3light: links that starts of the app left (downloads.py), one after another."""
+        while True:
+            try:
+                for link in downloads.take(LINK_DIR):
+                    self.download(link)
+            except Exception:                              # never stop watching over one bad link
+                logging.getLogger("flex3-light").error("download link failed", exc_info=True)
+            time.sleep(0.5)
+
+    def download(self, link: str) -> None:
+        """Fetch the files a link from the page "Meine Aufnahmen" names into the download folder, then
+        show them in Explorer. A running recording comes first: the download waits for its end."""
+        asked = downloads.parse(link)
+        if asked is None:
+            return
+        while self.session is not None or self.asking:
+            time.sleep(1)
+        client = self.delivery.client
+        if client is None:
+            self.message, self.message_kind = "Herunterladen geht nur mit einem verbundenen Server.", "error"
+            self.on_front()
+            return
+
+        def say(text: str) -> None:
+            self.message, self.message_kind = text, "info"
+
+        say("Download wird vorbereitet …")
+        self.on_front()
+        try:
+            got = downloads.fetch(client, asked["id"], asked["kinds"], self.download_dir, say)
+        except server_api.ServerError as e:
+            self.message, self.message_kind = ("Die Aufnahme liegt auf dem Server nicht zum Herunterladen bereit. "
+                                               "Lade sie auf der Seite „Meine Aufnahmen“ noch einmal herunter."
+                                               if e.status == 404 else f"Download fehlgeschlagen: {e}"), "error"
+            return
+        except (OSError, ValueError) as e:
+            self.message, self.message_kind = f"Download fehlgeschlagen: {e}", "error"
+            return
+        where = got[0].parent
+        self.message, self.message_kind = (f"{len(got)} Datei{'en' if len(got) > 1 else ''} heruntergeladen nach "
+                                           f"{where}"), "ok"
+        with remote._plain_dll_search():                   # Explorer as if started from the desktop
+            subprocess.Popen(["explorer", "/select,", str(got[0])])
 
     def open_result(self) -> None:
         f = self._result()

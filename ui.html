@@ -858,6 +858,7 @@
             <div class="folders">
               <span>Aufnahmen</span><span class="path" id="archive_dir"></span><button class="link" onclick="pickFolder('archive_dir')">Ändern</button>
               <span>Rohdateien</span><span class="path" id="raw_dir"></span><button class="link" onclick="pickFolder('raw_dir')">Ändern</button>
+              <span>Downloads</span><span class="path" id="download_dir"></span><button class="link" onclick="pickFolder('download_dir')">Ändern</button>
             </div>
             <label class="toggle"><input type="checkbox" id="delete_after_upload" onchange="setOption(this)"><span class="knob"></span><span><b>Nach der Übertragung löschen</b><small>Sobald der Server eine Aufnahme vollständig bestätigt hat, kommt die Kopie auf diesem Rechner in den Papierkorb. Ausgeschaltet bleibt sie danach noch sieben Tage liegen. Ohne Server wird nie etwas gelöscht.</small></span></label>
           </div>
@@ -1178,7 +1179,7 @@
     for (const k in d.options) $(k).checked = d.options[k];
     fillServer(d.server);
     fillServerCard(d.server);
-    for (const k of ["archive_dir", "raw_dir"]) { $(k).textContent = d[k]; $(k).title = d[k]; }
+    for (const k of ["archive_dir", "raw_dir", "download_dir"]) { $(k).textContent = d[k] || ""; $(k).title = d[k] || ""; }
     previewUrl = d.preview_url || "";
     mediaBase = d.media_base || "";
     updatePreview();
@@ -1793,7 +1794,7 @@
   async function renderPublish(d) {
     const box = $("publish"), st = d.stations.publish, p = d.publish || {};
     const planSig = JSON.stringify([d.id, st, p.signature, (d.cut && d.cut.render || {}).signature, d.content && d.content.current]);
-    const planned = st === "open" || (UNPACKS && st === "done");   // after a download, to choose again
+    const planned = st === "open" || (VIA_APP && st === "done");   // after a download, to choose again
     if (planned && publishPlan.sig !== planSig) {
       publishPlan = {id: d.id, sig: planSig, plan: await api().publish_plan(d.id)};
     }
@@ -1845,32 +1846,43 @@
     };
     const foot = el("div", "cut-foot");
     const intoFolder = window.top !== window || UNPACKS;        // the old app's frame, or a browser that can
-    const change = () => UNPACKS ? [button("link", "Speicherort ändern", chooseUploadFolder)] : [];
-    // where the files go, above the buttons: the folder the browser keeps, below it term and module
-    const where = () => {
-      if (!UNPACKS || !plan) return;
-      const w = el("p", "hint"); w.id = "publishWhere"; w.dataset.below = `${plan.term}\\${plan.module}`;
-      box.appendChild(w); showWhere();
-    };
-    if (SERVER && st === "done") {
-      note.textContent = `Am ${fmtDate(p.published)} heruntergeladen` + (intoFolder ? ", an deinen Speicherort." : " als Paket.")
-        + " Damit ist die Aufnahme zum Veröffentlichen im Kurs freigegeben.";
-      if (UNPACKS && plan) box.append(el("p", "hint", "Was beim erneuten Herunterladen kommt:"), ...choice());
-      else box.appendChild(list(Object.values(p.files || {}).sort()));
-      where();
-      foot.append(button("btn primary", "Erneut herunterladen", () => publishOnServer(false)), ...change());
-    } else if (SERVER) {
+    // in a browser of its own the page hands the download to FLEX3 Light, which then opens the folder
+    // in Explorer (Nicolas, 2026-12-15); saving in the browser stays as the way without the app
+    const appNote = () => el("p", "hint", "FLEX3 Light lädt die Dateien in seinen Download-Ordner (Einstellungen, "
+      + "Ablage), unter Semester und Modul, und öffnet ihn danach im Explorer.");
+    const inBrowser = pack => button("link", UNPACKS ? "Im Browser speichern" : "Als Paket herunterladen",
+                                     () => publishOnServer(pack));
+    if (VIA_APP && st === "done") {
+      note.textContent = `Am ${fmtDate(p.published)} heruntergeladen. Damit ist die Aufnahme zum Veröffentlichen `
+        + "im Kurs freigegeben. Was beim erneuten Herunterladen kommt:";
+      if (plan) box.append(...choice());
+      box.appendChild(appNote());
+      foot.append(button("btn primary", "Erneut herunterladen", () => downloadWithApp(false)), inBrowser(false));
+    } else if (VIA_APP) {
       note.textContent = (p.signature ? "Das Video wurde seit dem letzten Herunterladen neu gerendert. " : "")
-        + (!plan ? "…" : UNPACKS ? "Wähle aus, was an deinen Speicherort kommt:"
-                       : intoFolder ? `Diese Dateien kommen an deinen Speicherort, unter ${plan.term}\\${plan.module}:`
-                                    : `Diese Dateien kommen in die Datei ${plan.name}:`);
-      if (plan) box.append(...(UNPACKS ? choice() : [list(plan.files)]));
-      where();
+        + (plan ? "Wähle aus, was heruntergeladen wird:" : "…");
+      if (plan) box.append(...choice());
+      box.appendChild(appNote());
       if (d.content && !d.content.current)
         box.appendChild(el("p", "hint", "Die Zusammenfassung ist noch nicht fertig. Sie kommt dazu, wenn du danach erneut herunterlädst."));
       box.appendChild(el("p", "hint", "Mit dem Herunterladen gibst du diese Aufnahme zum Veröffentlichen im Kurs frei. "
         + "Vorher bleibt sie unveröffentlicht, auch wenn sie später an den FLEX3-Server geht."));
-      foot.append(button("btn primary", "Herunterladen", () => publishOnServer(true)), ...change());
+      foot.append(button("btn primary", "Herunterladen", () => downloadWithApp(true)), inBrowser(true));
+    } else if (SERVER && st === "done") {
+      note.textContent = `Am ${fmtDate(p.published)} heruntergeladen` + (intoFolder ? ", an deinen Speicherort." : " als Paket.")
+        + " Damit ist die Aufnahme zum Veröffentlichen im Kurs freigegeben.";
+      box.appendChild(list(Object.values(p.files || {}).sort()));
+      foot.append(button("btn primary", "Erneut herunterladen", () => publishOnServer(false)));
+    } else if (SERVER) {
+      note.textContent = (p.signature ? "Das Video wurde seit dem letzten Herunterladen neu gerendert. " : "")
+        + (!plan ? "…" : intoFolder ? `Diese Dateien kommen an deinen Speicherort, unter ${plan.term}\\${plan.module}:`
+                                    : `Diese Dateien kommen in die Datei ${plan.name}:`);
+      if (plan) box.appendChild(list(plan.files));
+      if (d.content && !d.content.current)
+        box.appendChild(el("p", "hint", "Die Zusammenfassung ist noch nicht fertig. Sie kommt dazu, wenn du danach erneut herunterlädst."));
+      box.appendChild(el("p", "hint", "Mit dem Herunterladen gibst du diese Aufnahme zum Veröffentlichen im Kurs frei. "
+        + "Vorher bleibt sie unveröffentlicht, auch wenn sie später an den FLEX3-Server geht."));
+      foot.append(button("btn primary", "Herunterladen", () => publishOnServer(true)));
     } else if (st === "done") {
       const names = Object.values(p.files || {})                  // below the folder: "<video>\<file>" since 2026-12-08
         .map(f => f.startsWith(p.folder) ? f.slice(p.folder.length).replace(/^[\\/]+/, "") : f.split(/[\\/]/).pop()).sort();
@@ -1893,6 +1905,7 @@
   // without access to folders downloads the zip file, and the app of before 2026-11-25 is asked
   // through its frame
   const UNPACKS = SERVER && window.top === window && "showDirectoryPicker" in window;
+  const VIA_APP = SERVER && window.top === window;           // a browser of its own, not the old app's frame
   // What to download, by kind of file (Nicolas, 2026-12-15): usually only the long version and its
   // subtitles. The choice stays in this browser. Names in the package are "<video>/<file>"; plan.main
   // is the long version's folder, every other folder holds a topic video or a clip.
@@ -1919,6 +1932,30 @@
     const there = new Set(names.map(n => fileKind(n, main)));
     return Object.keys(DOWNLOAD_KINDS).filter(k => there.has(k));
   }
+  // The link opens FLEX3 Light only straight after the click, so it goes first; the server packs
+  // meanwhile, and the app waits for that before it fetches (downloads.ready). Only this page releases
+  // the recording, never the link.
+  async function downloadWithApp(pack) {
+    const id = selectedId, hint = $("publishHint");
+    const ready = publishPlan.id === id && publishPlan.plan, kinds = downloadKinds();
+    if (ready && !ready.files.some(n => wantedFile(n, ready.main, kinds))) {
+      hint.className = "hint error"; hint.textContent = "Wähle oben aus, was heruntergeladen werden soll.";
+      return;
+    }
+    location.href = `flex3light://download?id=${encodeURIComponent(id)}&kinds=${kinds.join(",")}`;
+    hint.className = "cut-status";
+    hint.textContent = "An FLEX3 Light übergeben. Fragt der Browser, ob er FLEX3 Light öffnen darf, erlaube es.";
+    let error = "";
+    $("publish").querySelectorAll(".cut-foot button").forEach(b => b.disabled = true);
+    try { if (pack) error = await api().publish(id); } catch (e) { error = e.message; }
+    $("publish").querySelectorAll(".cut-foot button").forEach(b => b.disabled = false);
+    $("publish").dataset.sig = ""; publishPlan.sig = "";
+    await refreshDetail();
+    const h = $("publishHint");
+    h.className = error ? "hint error" : "hint";
+    h.textContent = error || "FLEX3 Light lädt herunter und öffnet danach den Ordner. Tut sich nichts, ist FLEX3 Light "
+      + `auf diesem Rechner nicht eingerichtet oder zu alt; dann „${UNPACKS ? "Im Browser speichern" : "Als Paket herunterladen"}“.`;
+  }
   async function publishOnServer(pack) {
     const id = selectedId, hint = $("publishHint");
     const say = text => { hint.className = "cut-status"; hint.textContent = text; };
@@ -1930,7 +1967,7 @@
     }
     $("publish").querySelectorAll(".cut-foot button").forEach(b => b.disabled = true);   // no second start
     try {
-      if (UNPACKS) root = await uploadFolder(false, say);   // first, while the click still counts for the browser
+      if (UNPACKS) root = await uploadFolder(say);          // first, while the click still counts for the browser
       say(pack ? "Der Server stellt die Dateien zusammen. Bei langen Videos dauert das bis zu einer Minute …"
                : "Wird heruntergeladen …");
       error = pack ? await api().publish(id) : "";
@@ -1943,60 +1980,15 @@
     const h = $("publishHint");
     h.textContent = error || done; h.className = error ? "hint error" : "hint";
   }
-  // the folder for uploads: chosen once, kept by the browser in IndexedDB; it asks again only when it
-  // forgot the permission. The page never learns the whole path, only the folder's name.
-  function handles(mode, work) {
-    return new Promise((resolve, reject) => {
-      const open = indexedDB.open("flex3-light", 1);
-      open.onupgradeneeded = () => open.result.createObjectStore("handles");
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const tx = open.result.transaction("handles", mode), req = work(tx.objectStore("handles"));
-        tx.oncomplete = () => resolve(req.result); tx.onerror = () => reject(tx.error);
-      };
-    });
-  }
   // The browser's own dialogs take a moment to appear, and the page stands still meanwhile; each is
   // therefore announced first (Nicolas, 2026-12-09).
   const painted = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  async function uploadFolder(choose, say = () => {}) {
-    let dir = null;
-    if (!choose) try { dir = await handles("readonly", s => s.get("upload")); } catch (e) { }
-    if (dir && await dir.queryPermission({mode: "readwrite"}) !== "granted") {
-      say("Der Browser fragt, ob diese Seite in deinem Speicherort „" + dir.name + "“ speichern darf …");
-      await painted();
-      if (await dir.requestPermission({mode: "readwrite"}) !== "granted") dir = null;
-    }
-    if (!dir) {
-      if (!choose && !await ask({title: "Wo sollen die Dateien hin?", confirm: "Ordner wählen",
-          text: "Der Browser öffnet gleich ein Fenster, in dem du einen Ordner auf deinem Rechner wählst, etwa einen "
-                + "Ordner „Opencast-Upload“. Darin legt FLEX3 je Semester und Modul einen Ordner an. Das Fenster kann ein "
-                + "paar Sekunden brauchen, bis es erscheint. Der Browser merkt sich die Wahl; ändern kannst du sie "
-                + "mit „Speicherort ändern“."}))
-        throw new DOMException("no folder chosen", "AbortError");
-      say("Das Fenster zur Ordnerwahl öffnet sich …");
-      await painted();
-      dir = await window.showDirectoryPicker({id: "flex3-upload", mode: "readwrite"});
-      try { await handles("readwrite", s => s.put(dir, "upload")); } catch (e) { }
-    }
-    return dir;
-  }
-  async function chooseUploadFolder() {
-    const h = $("publishHint");
-    try {
-      await uploadFolder(true, text => { h.className = "cut-status"; h.textContent = text; });
-      h.className = "hint"; h.textContent = ""; showWhere();
-    }
-    catch (e) { if (e.name !== "AbortError") { h.className = "hint error"; h.textContent = e.message; } }
-  }
-  // the browser tells the page only the chosen folder's name, never its whole path
-  async function showWhere() {
-    const w = $("publishWhere");
-    if (!w) return;
-    let dir = null;
-    try { dir = await handles("readonly", s => s.get("upload")); } catch (e) { }
-    w.textContent = dir ? `Speichert in: ${dir.name}\\${w.dataset.below}`
-                        : "Beim ersten Herunterladen fragt der Browser, in welchem Ordner er speichern soll.";
+  // saving in the browser, the way without the app: the folder is asked each time, the dialog starts
+  // where it was last
+  async function uploadFolder(say = () => {}) {
+    say("Das Fenster zur Ordnerwahl öffnet sich, das kann ein paar Sekunden dauern …");
+    await painted();
+    return await window.showDirectoryPicker({id: "flex3-upload", mode: "readwrite"});
   }
   async function unpackPackage(id, root, progress) {
     const plan = await api().publish_plan(id);
@@ -2028,7 +2020,7 @@
         // Edge and Chrome report a path longer than Windows allows (260 characters) as not found
         if (e.name !== "NotFoundError") throw e;
         throw new Error(`${name.replaceAll("/", "\\")} ließ sich nicht anlegen, wahrscheinlich ist der Pfad für Windows zu lang. `
-                        + `Wähle mit „Speicherort ändern“ einen Ordner nah am Laufwerk, etwa direkt unter C:\\, und lade erneut herunter.`);
+                        + `Wähle einen Ordner nah am Laufwerk, etwa direkt unter C:\\, und speichere erneut.`);
       }
     }
     return `${chosen.length === 1 ? "Eine Datei" : chosen.length + " Dateien"} gespeichert in: `
