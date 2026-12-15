@@ -15,6 +15,7 @@ from ctypes import wintypes
 import faulthandler
 import logging
 import os
+import socket
 import sys
 import threading
 import time
@@ -46,6 +47,8 @@ FULL = (820, 600)           # while recording only the slim bar
 FULL_MIN = FULL
 WINDOW_KEY = "window"       # "window_size" until 2026-11-25
 BAR = (530, 58)
+UI_PORT = 42733             # the window's own local port; pywebview's default 42001 is shared by every app
+                            # that keeps it, and the second one then shows "404 Not Found" (Markwise, 2026-12-14)
 ASK = (560, 58)
 
 
@@ -342,6 +345,19 @@ def capture_exclusion(exclude: bool) -> None:
             time.sleep(0.1)                            # let the compositor apply it before OBS records
 
 
+def ui_port(first: int = UI_PORT, tries: int = 20) -> int:
+    """The first free port from UI_PORT on, else any free one. A fixed port keeps the origin and with it
+    what the window remembers in its local storage; another port only costs that, once."""
+    for port in [*range(first, first + tries), 0]:
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return s.getsockname()[1]
+    raise OSError("no free local port for the window")
+
+
 def single_instance() -> bool:
     """Only one window: two instances fight over hotkeys and the recording. A second
     start brings the existing window to the front and exits."""
@@ -423,7 +439,8 @@ def main(test_func=None) -> None:
 
     # A fixed WebView2 folder instead of the private mode: that made a fresh folder at every start and
     # deleted it on closing, which hung and failed on the test laptop ("Failed to delete user data folder").
-    webview.start(started, window, private_mode=False, storage_path=str(APP_DIR / "webview"))
+    webview.start(started, window, private_mode=False, storage_path=str(APP_DIR / "webview"),
+                  http_port=ui_port())
 
 
 if __name__ == "__main__":

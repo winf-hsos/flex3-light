@@ -131,3 +131,4 @@ def test_without_a_server_the_app_says_so(tmp_path):
     c.on_front = lambda: None
     c.download(f"flex3light://download?id={SID}&kinds=main")
     assert c.message_kind == "error" and "Server" in c.message
+

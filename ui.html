@@ -1914,7 +1914,7 @@
                           summary: "Zusammenfassung (PDF)", topics: "Themenvideos und Ausschnitte"};
   function downloadKinds() {
     try { const k = JSON.parse(localStorage.getItem(DOWNLOAD_KEY)); if (Array.isArray(k)) return k; } catch (e) { }
-    return ["main", "vtt"];
+    return ["main", "vtt", "burned"];      // with the captioned video since 2026-12-15 (Nicolas, for /video-hochladen)
   }
   function fileKind(name, main) {
     const cut = name.lastIndexOf("/"), dir = name.slice(0, cut), file = name.slice(cut + 1);
